@@ -62,7 +62,49 @@ requests and relocate customers as demand changes.
 | Growing customer base | Add shards rather than scale one database vertically. |
 | Constrained budget and RBAC | Basic tier (5 DTU, 2 GB) across multiple low-cost databases. |
 
+### Why not Hyperscale
 
+Hyperscale is the right answer for most databases that outgrow their tier — 128 TB,
+read replicas, no application changes. It loses here on three points:
+
+- **Writes still funnel through one primary.** Named replicas scale reads only. A
+  payment ledger is write-dominated, so the ceiling remains.
+- **One database, one restore timeline.** Recovering one customer would rewind all
+  of them. Each shard has its own PITR.
+- **Placement is per-database.** Moving a customer to different compute, tier, or
+  region needs a database boundary. Row-level security partitions visibility, not
+  resources.
+
+Reverse any of these — read-heavy, no engineering capacity, or size alone as the
+problem — and Hyperscale wins.
+
+### Why a List Shard Map
+
+The Elastic Database Client Library supports two map types: List maps (discrete
+key values → one shard each) and Range maps (a span of values → one shard).
+Business customers are discrete entities, not a continuous range — the set of
+customer IDs are chosen independently and have no natural ordering that would
+map evenly onto shard boundaries. A List map is therefore correct here.
+
+| Characteristic | List map | Range map |
+|---|---|---|
+| **Map type** | One key value → one shard | A span of values → one shard |
+| **Use case** | Discrete entities: customers, tenants, devices | Continuous values, typically dates or sequences |
+| **Rebalancing** | Move one customer at a time; no boundary redefinition | Shift boundaries, can move many entities at once |
+
+A List map's key advantage for this scenario: it enables fine-grained rebalancing.
+When a single customer becomes a hot shard (a high-value or fast-growing business
+customer consuming disproportionate I/O), that customer can be relocated to a less-loaded
+shard individually — the shard map records one new mapping, and no other customer
+is affected. A Range map would require splitting the range that contains that customer,
+moving a _cohort_ of customers, which risks overloading a different shard.
+
+The anti-pattern a List map prevents: a monotonic shard key (timestamp or
+auto-incrementing ID). Every new row would land on whichever shard owns the
+current range — one shard running hot while the others sit idle. That's the exact
+bottleneck sharding is meant to eliminate.
+
+**Why this project exists.** Vertical scaling — buying more vCores — eventually stops working. A single Azure SQL database has one primary replica, and every write in the system funnels through it. When write throughput hits that ceiling, sharding adds capacity by adding databases, each with its own primary. This project keeps those databases under one logical SQL server because that is the simpler and common production starting point: one server-level management boundary, multiple database-level write primaries, and no extra cross-server routing complexity until the workload actually needs it.
 
 ---
 
