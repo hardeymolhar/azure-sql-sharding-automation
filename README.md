@@ -10,25 +10,18 @@ A horizontally sharded, multi-write-primary Azure SQL platform — built and ver
 
 ---
 
-## What was built
+```mermaid
+flowchart LR
+    APP["Application<br/>customer_id"]
+    MAP["Range Shard Map"]
+    
+    APP --> MAP
 
-```
-                    Application
-                         |
-                         | 1. "I need customer 1001"
-                         v
-              ┌─────────────────────┐
-              │  Shard Map Manager  │   demo-db-smm
-              │  (routing catalog)  │   Basic, 2 GB
-              └─────────────────────┘
-                         |
-                         | 2. "That's on shard-00"
-                         v
-    ┌────────┬────────┬────────┬────────┬────────┐
-    │shard-00│shard-01│shard-02│shard-03│shard-04│
-    │  2 GB  │  2 GB  │  2 GB  │  2 GB  │  2 GB  │
-    └────────┴────────┴────────┴────────┴────────┘
-              All on sqlserver-stg-ind-49
+    MAP --> S0["Shard 00<br/>1–2M"]
+    MAP --> S1["Shard 01<br/>2–4M"]
+    MAP --> S2["Shard 02<br/>4–6M"]
+    MAP --> S3["Shard 03<br/>6–8M"]
+    MAP --> S4["Shard 04<br/>8–10M"]
 ```
 
 ![Azure portal: five shard databases plus the routing catalog, all Basic tier on one logical server](/docs/images/db-sharding.png)
@@ -37,12 +30,25 @@ A horizontally sharded, multi-write-primary Azure SQL platform — built and ver
 
 ---
 
-## What it proves
+## At a glance
 
-- **Five independent write primaries** under one logical server, each with its own transaction log. No single write bottleneck.
-- **Customer-to-shard routing verified two independent ways** — by the .NET bootstrap reading its own writes, and by direct SQL inspection of the catalog. One reader can fake it; two that share no code cannot.
-- **Identical schema deployed to all shards in one run**, with idempotent DDL that proves safety across re-runs. A single SQL file applied 5 times produces the same result every time.
-- **Zero secrets in the repository** — SQL admin password resolved from Azure Key Vault at runtime, exists only in memory.
+| | |
+|---|---|
+| **Application** | Single SaaS payment platform |
+| **Customers** | Millions |
+| **Shard key** | `customer_id` |
+| **Mapping** | Range Shard Map |
+| **Shards** | 5 Azure SQL databases |
+| **Logical server** | 1 |
+| **Database tier** | Basic — 5 DTU / 2 GB |
+| **Provisioning** | Terraform |
+| **Routing** | Microsoft Elastic Database Client Library |
+| **Secrets** | Azure Key Vault |
+
+✓ **5 write primaries** — no single write bottleneck \
+✓ **Routing independently verified** — two readers that share no code \
+✓ **Identical schema on every shard** — one idempotent DDL file, applied five times \
+✓ **Zero secrets in the repo** — credential resolved from Key Vault, in memory only
 
 ---
 
@@ -54,52 +60,40 @@ horizontally by distributing customers across multiple Azure SQL databases. A Ra
 Shard Map maps contiguous bands of `customer_id` to each shard, letting the
 application route every request by key.
 
-| Requirement | Design consequence |
-|---|---|
-| Write throughput beyond one primary's ceiling | Multiple write primaries — the one thing no single database provides. |
-| ~90% of requests target a single customer | `customer_id` as shard key, so most queries hit exactly one shard. |
-| Per-customer restore | Each customer lives on one shard, so restore is scoped to them. |
-| Growing customer base | Add shards rather than scale one database vertically. |
-| Constrained budget and RBAC | Basic tier (5 DTU, 2 GB) across multiple low-cost databases. |
+```mermaid
+flowchart TD
+    A["SaaS Payment Platform"] --> B["Millions of Customers"]
+    B --> C["customer_id<br/>Shard Key"]
+    C --> D["Range Shard Map"]
 
-### Why not Hyperscale
-
-Hyperscale is the right answer for most databases that outgrow their tier — 128 TB,
-read replicas, no application changes. It loses here on three points:
-
-- **Writes still funnel through one primary.** Named replicas scale reads only. A
-  payment ledger is write-dominated, so the ceiling remains.
-- **One database, one restore timeline.** Recovering one customer would rewind all
-  of them. Each shard has its own PITR.
-- **Placement is per-database.** Moving a customer to different compute, tier, or
-  region needs a database boundary. Row-level security partitions visibility, not
-  resources.
-
-Reverse any of these — read-heavy, no engineering capacity, or size alone as the
-problem — and Hyperscale wins.
-
-### Why a Range Shard Map
-
-The platform is a single SaaS application serving millions of customers. Because
-customers are not independent tenants and the primary requirement is horizontal
-distribution across databases, `customer_id` ranges provide a natural routing
-model. List mapping would add individual-key placement flexibility that this
-architecture does not currently require.
-
-```
-                1 SaaS application
-                        ↓
-                Millions of customers
-                        ↓
-                customer_id = shard key
-                        ↓
-                5 Azure SQL databases
+    D --> S0["Shard 0<br/>Customer IDs 1–2M"]
+    D --> S1["Shard 1<br/>Customer IDs 2M–4M"]
+    D --> S2["Shard 2<br/>Customer IDs 4M–6M"]
+    D --> S3["Shard 3<br/>Customer IDs 6M–8M"]
+    D --> S4["Shard 4<br/>Customer IDs 8M–10M"]
 ```
 
-The goal is primarily to distribute millions of customers across a fixed set of
-shards. With no requirement to move individual customers independently, Range
-mapping fits that model naturally — each shard owns one contiguous band of
-customer IDs:
+
+## Why a Range Shard Map
+
+```mermaid
+flowchart TD
+    A["What is the placement unit?"]
+    A --> B["Tenant"]
+    A --> C["Customer"]
+
+    B --> D["Independent placement required?"]
+    C --> E["Independent placement required?"]
+
+    D -->|Yes| F["List Shard Map"]
+    D -->|No| G["Range Shard Map"]
+    
+    E -->|Yes| H["List Shard Map"]
+    E -->|No| I["Range Shard Map"]
+
+    I --> J["THIS PROJECT"]
+```
+This platform is a single SaaS application serving millions of customers. customer_id is therefore the natural placement key. Because individual customer placement is not required, customers can be grouped into contiguous ranges, making Range Shard Map the simpler routing model.
 
 ```
 Customer IDs
@@ -108,69 +102,76 @@ Customer IDs
    Shard 0     Shard 1     Shard 2     Shard 3     Shard 4
 ```
 
-| Characteristic | Range map | List map |
-|---|---|---|
-| **Map type** | A span of values → one shard | One key value → one shard |
-| **Catalog size** | 5 rows — one per band, regardless of customer count | One row per customer — millions of rows |
-| **New customer onboarding** | Nothing to do: any ID inside a registered band routes automatically | One `CreatePointMapping` call per customer |
-| **Placement control** | Band-level; moving one customer means splitting a range | Per-customer, at the cost of per-customer bookkeeping |
+Each shard owns one contiguous band. The routing catalog stays five rows wide
+no matter how many millions of customers exist, and a new customer needs no
+mapping write at all — an ID that falls inside a registered band routes from
+the moment it is issued.
 
-Range mapping's advantage at this scale: the routing catalog stays five rows
-wide no matter how many millions of customers exist, and signup requires no
-mapping write at all — an ID that falls inside a registered band routes from the
-moment it is issued. The trade accepted is placement granularity: relocating a
-single hot customer would mean `SplitMapping` on its band first. That
-flexibility is not a current requirement, so the simpler model wins.
+## Why Sharding
 
-**Why this project exists.** Vertical scaling — buying more vCores — eventually stops working. A single Azure SQL database has one primary replica, and every write in the system funnels through it. When write throughput hits that ceiling, sharding adds capacity by adding databases, each with its own primary. This project keeps those databases under one logical SQL server because that is the simpler and common production starting point: one server-level management boundary, multiple database-level write primaries, and no extra cross-server routing complexity until the workload actually needs it.
+```mermaid
+flowchart LR
+    A["Growing write workload"]
+    A --> B["Single Azure SQL DB"]
+    B --> C["One write primary"]
+    C --> D["Primary becomes<br/>throughput ceiling"]
+
+    A --> E["Horizontal scaling"]
+    E --> F["Multiple Azure SQL DBs"]
+    F --> G["Multiple write primaries"]
+    G --> H["Aggregate write capacity"]
+```
+
+
+Sharding addresses aggregate write capacity by distributing customers across independent database primaries rather than continually scaling a single database vertically.
 
 ---
 
-## Architecture — build & operate
-
-The two diagrams below show the high-level build and operations pipelines:
+## Architecture — from infrastructure to operations
 
 ```mermaid
 flowchart LR
 
-    P0["<b>1. Create</b><br/>Terraform builds<br/>6 databases"]
-    P1["<b>2. Set up routing</b><br/>Build the directory<br/>that finds customers"]
-    P2["<b>3. Add tables</b><br/>Same tables copied<br/>to all 5 databases"]
-    P3["<b>4. Assign customers</b><br/>Each customer given<br/>a home database"]
-    P4["<b>5. Go live</b><br/>App looks up customer,<br/>connects to their database"]
+    A["<b>1. Provision infrastructure</b><br/>
+    Create 5 shard databases + 1 catalog database<br/>
+    on the Azure SQL logical server<br/><br/>
+    <i>Terraform</i>"]
 
-    P0 --> P1 --> P2 --> P3 --> P4
+    B["<b>2. Deploy identical schema</b><br/>
+    Apply the same idempotent DDL to every shard<br/>
+    Create tables, indexes, constraints and seed data<br/><br/>
+    <i>Bash + SQLCMD + access token</i>"]
+
+    C["<b>3. Build the routing catalog</b><br/>
+    Create the Range Shard Map<br/>
+    Register all 5 shards<br/>
+    Register customer-ID ranges<br/><br/>
+    <i>.NET + Elastic Database Client Library</i>"]
+
+    D["<b>4. Route and populate data</b><br/>
+    Resolve customer_id → range → shard<br/>
+    Write customer data to its owning database<br/><br/>
+    <i>Application + shard map</i>"]
+
+    E["<b>5. Verify routing and placement</b><br/>
+    Read data back through the routing layer<br/>
+    Query the catalog independently<br/>
+    Confirm data landed on the expected shard<br/><br/>
+    <i>.NET + direct SQL validation</i>"]
+
+    A --> B --> C --> D --> E
 
     classDef step fill:#1f3a5f,stroke:#4a90d9,color:#e8f0fa
-    class P0,P1,P2,P3,P4 step
+    class A,B,C,D,E step
 ```
 
-```mermaid
-flowchart LR
-
-    S1["<b>1. Provision</b><br/>5 shard databases<br/>+ 1 catalog database<br/><br/><i>Terraform</i>"]
-
-    S2["<b>2. Deploy schema</b><br/>Same tables on every shard<br/>Verify shards are identical,<br/>not merely non-empty<br/><br/><i>bash + sqlcmd + access token</i>"]
-
-    S3["<b>3. Bootstrap the catalog</b><br/>Create Shard Map Manager<br/>Create shard map<br/>Register shards<br/>Create tenant mappings<br/>Register schema info<br/><br/><i>C# / Elastic DB Client Library</i>"]
-
-    S4["<b>4. Populate data</b><br/>Every row routed by its mapping<br/>Never bulk-load into a shard<br/>directly<br/><br/><i>application / client library</i>"]
-
-    S5["<b>5. Verify routing</b><br/>Write and read back by key<br/>Confirm the row landed where<br/>the catalog predicted<br/><br/><i>ConnectionOptions.Validate</i>"]
-
-    S6["<b>6. Operate</b><br/>Monitor storage per shard<br/>Cross-shard reads<br/>Rebalance when a shard runs hot<br/><br/><i>Elastic Query · split-merge</i>"]
-
-    S1 --> S2 --> S3 --> S4 --> S5 --> S6
-
-    classDef step fill:#1f3a5f,stroke:#4a90d9,color:#e8f0fa
-    class S1,S2,S3,S4,S5,S6 step
-```
+The deployment follows five stages: provision the database infrastructure, standardize the schema across all shards, build the Range Shard Map and register its ranges, route application writes through the map, and independently verify both routing metadata and physical data placement.
 
 ---
 
-## Phase 2 - Automating the Deplooyment of Schemas Across Shards Using SQLCMD + Bash + Access Token 
+## Phase 2 — Schema deployment
 
-The commands below does the whole Job.
+One command deploys the same idempotent schema to every shard, authenticating with an Entra access token from the current `az login` session.
 
 ```bash
 cd terraform_flat
@@ -197,25 +198,12 @@ The portal confirms what actually landed:
 
 ---
 
-## Phase 3 - Create the Shard Map Manager — a catalog database holding the routing map and register the five shard databases with it
+## Phase 3 — Shard Map Manager
 
-That is the entire scope. Phase 3 creates no application tables and moves no data. It builds the directory that later phases depend on.
+Before any data moves, the application needs one reliable answer: *which database owns this customer?* Phase 3 builds the catalog that answers it — the Shard Map Manager, the source of truth for range-to-shard mappings. Updating the catalog once re-routes every application instance; no application tables are created and no data moves in this phase.
 
-
-### Why routing comes first
-
-Routing comes first because the application needs one reliable answer before it can read or write data: 
-
-```bash
-which database owns this customer?
-```
-
-In this design, that answer comes from the Shard Map Manager, a catalog database that acts as the source of truth for customer-to-database mappings.
-
-The Shard Map Manager makes the shard set *reconfigurable*: moving a customer updates the catalog once, and every application instance reads the same routing answer.
-
-
----
+> [!IMPORTANT]
+> **Verification strategy:** the routing catalog is validated by two independent readers — the .NET client re-reading its own writes, and a direct SQL query against the catalog. Two readers that share no code must return the same answer.
 
 ### Verifying it worked
 
@@ -272,7 +260,10 @@ To independently verify the bootstrap results, the `__ShardManagement` database 
 [![Watch Schema Confirmation](https://img.shields.io/badge/Watch-Schema_Confirmation-0078D4?style=for-the-badge&logo=microsoftazure)](/docs/videos/Schema_Confirmation.mp4)
 
 
-## What Phase 3 actually built
+## Implementation details
+
+<details>
+<summary><b>Shard Map Manager internals — how the catalog is actually built</b></summary>
 
 ```mermaid
 flowchart LR
@@ -336,7 +327,24 @@ flowchart LR
 
 Those four calls in the `.NET` node are the whole of the bootstrap. The project is two files — [`Program.cs`](/terraform_flat/RangeShardingDemo/Program.cs) and its `.csproj` — in [`terraform_flat/RangeShardingDemo/`](/terraform_flat/RangeShardingDemo/).
 
-### Where the SQL admin password comes from
+</details>
+
+---
+
+## Security
+
+```mermaid
+flowchart LR
+    OP["Operator supplies<br/>vault URI + secret name<br/><i>pointers, not secrets</i>"]
+    KV["Azure Key Vault<br/>sql-admin-password"]
+    MEM["Password resolved<br/>in memory only"]
+    SQL["SqlConnection<br/>to the catalog"]
+
+    OP --> KV --> MEM --> SQL
+
+    classDef secret fill:#4a2030,stroke:#c95f7a,color:#fae8ee
+    class KV,MEM secret
+```
 
 The bootstrap retrieves the SQL administrator password directly from Azure Key Vault using `DefaultAzureCredential`, which authenticates with the operator's current `az login` session. Terraform provisions the secret and grants the deploying identity permission to read it, so no SQL password is stored in the repository, configuration files, or environment variables.
 
@@ -346,3 +354,40 @@ KeyVaultSecret secret = await secretClient.GetSecretAsync(secretName);
 ```
 
 This replaces an earlier approach that relied on a `SQL_PASSWORD` environment variable. The password now exists only in memory for the lifetime of the connection and is never printed or written to disk.
+
+---
+
+## Design decisions
+
+| Decision | Choice | Why |
+|---|---|---|
+| Shard key | `customer_id` | ~90% of queries filter by customer, so most requests touch exactly one shard |
+| Map type | Range | Fixed shard set, no per-customer placement requirement — the catalog stays 5 rows wide |
+| Database tier | Basic (5 DTU / 2 GB) | Cost and RBAC constraint; every routing mechanism behaves identically at any tier |
+| Shard provisioning | Terraform `for_each`, not `count` | Removing one shard must not renumber and recreate the others |
+| Bootstrap credential | Key Vault at runtime | The client library forces SQL auth; env vars leak via shell history and `ps` |
+| Schema deployment | `sqlcmd` + Entra access token | Understands `GO` batches natively; no Key Vault or SQL password in the chain |
+
+---
+
+## Validation
+
+| Check | Method | Result |
+|---|---|---|
+| 5 shards registered | .NET `GetShards()` round-trip through the catalog | `Total shards in map: 5` — [video](/docs/videos/dotnet-confirmation.mp4) |
+| Same claim, independent reader | Direct SQL against `__ShardManagement` in the portal | 1 shard map + 5 shard rows — [video](/docs/videos/Schema_Confirmation.mp4) |
+| 5 range mappings in place | `GetMappings()` read-back printed by the bootstrap | Each band resolves to its shard: `[1, 2M) -> demo-db-shard-00` … |
+| Identical schema on every shard | One DDL file applied by [`deploy_shard_schema.sh`](/terraform_flat/deploy_shard_schema.sh) | Per shard: 4 tables, 3 FKs, 7 indexes on `tbl_transactions`, 7 currency rows — [screenshot](/docs/images/sharding-confirmation.png) |
+| Idempotency | Re-run the bootstrap and the DDL | Every step reports "already exists"/skips — TryGet-then-Create + guarded DDL |
+
+---
+
+## Production considerations
+
+- **Placement is band-level, not per-customer.** Relocating a single hot customer means `SplitMapping` on its band first — the granularity traded away by choosing Range over List.
+- **The keyspace has a ceiling.** Bands cover customer IDs 1–10M. IDs beyond 10M need a new band (and shard) registered *before* they are issued, or routing fails.
+- **Sequential ID issuance skews growth.** New signups land in whichever band is currently filling, so the top shard grows fastest until a new band is added — monitor per-shard storage, not just DTU.
+- **Basic tier limits recovery and capacity.** PITR is capped at 7 days and each shard at 2 GB, so capacity planning here means watching storage.
+- **Resources are isolated per shard.** Each database owns its 5 DTUs. If shared utilization mattered more than isolation, the same shards could sit in an elastic pool drawing on one budget.
+- **Cross-shard operations need extra tooling.** Reads that span shards go through Elastic Query; rebalancing bands goes through the split-merge service.
+- **Known follow-up:** the five shard names are hardcoded in `Program.cs` even though Terraform exposes them as an output — changing `shard_count` would create databases the bootstrap never registers.
