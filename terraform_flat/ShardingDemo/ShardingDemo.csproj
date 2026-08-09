@@ -1,0 +1,37 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Azure.SqlDatabase.ElasticScale.Client" Version="2.4.2" />
+    <PackageReference Include="System.Configuration.ConfigurationManager" Version="10.0.10" />
+
+    <!--
+      Key Vault credential retrieval. Azure.Identity was already present as a
+      TRANSITIVE dependency (1.11.3, via ElasticScale to Microsoft.Data.SqlClient);
+      it is promoted to an explicit reference so the version is pinned here rather
+      than inherited from whatever the SQL client happens to drag in.
+
+      Azure.Security.KeyVault.Secrets 4.11.0 publishes a native net10.0 target group,
+      matching this project's TargetFramework. It floors Azure.Core at 1.54.0.
+
+      VERSION PAIRING IS NOT FREE HERE. The rest of the repo pins Azure.Identity
+      1.13.2 (scripts/dotnet/*/*.csproj), but that combination does not compile:
+      Azure.Core 1.54.0 now defines DefaultAzureCredential and
+      AuthenticationFailedException itself, and Azure.Identity 1.13.2 predates that
+      move, so both assemblies export the same types and every use is CS0433
+      "exists in both". Azure.Identity 1.21.0 is from the generation that
+      type-forwards those names to Azure.Core instead of redefining them, which is
+      what resolves the ambiguity. Do not "restore consistency" by dropping this
+      back to 1.13.2 without also pinning Azure.Core below 1.54.0.
+    -->
+    <PackageReference Include="Azure.Identity" Version="1.21.0" />
+    <PackageReference Include="Azure.Security.KeyVault.Secrets" Version="4.11.0" />
+  </ItemGroup>
+
+</Project>
