@@ -77,6 +77,40 @@ The finished system will:
               All on sqlserver-stg-ind-49
 ```
 
+
+```mermaid
+flowchart LR
+
+    P0["<b>1. Create</b><br/>Terraform builds<br/>6 databases"]
+    P1["<b>2. Set up routing</b><br/>Build the directory<br/>that finds customers"]
+    P2["<b>3. Add tables</b><br/>Same tables copied<br/>to all 5 databases"]
+    P3["<b>4. Assign customers</b><br/>Each customer given<br/>a home database"]
+    P4["<b>5. Go live</b><br/>App looks up customer,<br/>connects to their database"]
+
+    P0 --> P1 --> P2 --> P3 --> P4
+
+    subgraph RESULT["What you end up with"]
+        direction LR
+        DIR["<b>Directory</b><br/>demo-db-smm<br/><br/>Customer 1001 → DB 1<br/>Customer 1002 → DB 3"]
+        DIR --> DB1["<b>Database 1</b>"]
+        DIR --> DB2["<b>Database 2</b>"]
+        DIR --> DB3["<b>Database 3</b>"]
+        DIR --> DB4["<b>Database 4</b>"]
+        DIR --> DB5["<b>Database 5</b>"]
+    end
+
+    P4 --> RESULT
+
+    classDef step fill:#1f3a5f,stroke:#4a90d9,color:#e8f0fa
+    classDef dir fill:#2d4a2b,stroke:#5fa85a,color:#e8f5e8
+    classDef db fill:#3d3520,stroke:#c9a227,color:#faf3e0
+
+    class P0,P1,P2,P3,P4 step
+    class DIR dir
+    class DB1,DB2,DB3,DB4,DB5 db
+```
+
+
 ```mermaid
 flowchart LR
 
@@ -115,37 +149,7 @@ flowchart LR
     class D0,D1,D2,D3,D4 db
 ```
 
-```mermaid
-flowchart LR
 
-    P0["<b>1. Create</b><br/>Terraform builds<br/>6 databases"]
-    P1["<b>2. Set up routing</b><br/>Build the directory<br/>that finds customers"]
-    P2["<b>3. Add tables</b><br/>Same tables copied<br/>to all 5 databases"]
-    P3["<b>4. Assign customers</b><br/>Each customer given<br/>a home database"]
-    P4["<b>5. Go live</b><br/>App looks up customer,<br/>connects to their database"]
-
-    P0 --> P1 --> P2 --> P3 --> P4
-
-    subgraph RESULT["What you end up with"]
-        direction LR
-        DIR["<b>Directory</b><br/>demo-db-smm<br/><br/>Customer 1001 → DB 1<br/>Customer 1002 → DB 3"]
-        DIR --> DB1["<b>Database 1</b>"]
-        DIR --> DB2["<b>Database 2</b>"]
-        DIR --> DB3["<b>Database 3</b>"]
-        DIR --> DB4["<b>Database 4</b>"]
-        DIR --> DB5["<b>Database 5</b>"]
-    end
-
-    P4 --> RESULT
-
-    classDef step fill:#1f3a5f,stroke:#4a90d9,color:#e8f0fa
-    classDef dir fill:#2d4a2b,stroke:#5fa85a,color:#e8f5e8
-    classDef db fill:#3d3520,stroke:#c9a227,color:#faf3e0
-
-    class P0,P1,P2,P3,P4 step
-    class DIR dir
-    class DB1,DB2,DB3,DB4,DB5 db
-```
 
 
 Six sharding databases total: five that hold data, one that holds the routing map.
@@ -163,22 +167,16 @@ That is the entire scope. Phase 1 creates no application tables and moves no dat
 
 ### Why routing comes first
 
-Routing comes first because the application needs one reliable answer before it can read or write data: **which database owns this customer?** In this design, that answer comes from the Shard Map Manager, a catalog database that acts as the source of truth for customer-to-database mappings.
+Routing comes first because the application needs one reliable answer before it can read or write data: 
+
+```bash
+which database owns this customer?
+```
+
+In this design, that answer comes from the Shard Map Manager, a catalog database that acts as the source of truth for customer-to-database mappings.
 
 The Shard Map Manager makes the shard set *reconfigurable*: moving a customer updates the catalog once, and every application instance reads the same routing answer.
 
-### The mental model: it's an index
-
-The shard map behaves exactly like a database index, one level up:
-
-| Index | Shard map |
-|---|---|
-| Index key | Shard key (`CustomerId = 1001`) |
-| Row locator | Shard location (`demo-db-shard-00`) |
-| Index seek | Data-dependent routing |
-| Buffer pool caching pages | Client library caching the map in memory |
-
-You hand it a key, it returns a location. The difference is that the location is a *database on a server* rather than a page in a file.
 
 ---
 
@@ -314,14 +312,14 @@ This replaces an earlier approach that relied on a `SQL_PASSWORD` environment va
 
 
 
-## Running Phase 2
+## Phase 2 - Automating the Deplooyment of Schemas Across Shards Using SQLCMD + Bash + Access Token 
+
+The commands below does the whole Job.
 
 ```bash
 cd terraform_flat
 ./deploy_shard_schema.sh
 ```
-
-That is the whole procedure. The script takes no arguments and needs no environment variables, because both of the things it used to demand from the operator now come from authoritative sources: server FQDN and shard database names from `terraform output`, and an Entra access token from the current `az login` session (no Key Vault involvement).
 
 `deploy_shard_schema.sh` calls `sqlcmd -i schema/shard-tables.sql` against every shard, running the same idempotent DDL on each. The DDL itself is guarded throughout (every `CREATE`/`ALTER` protected by `IF OBJECT_ID(...) IS NULL` / `IndexProperty(...) IS NULL`), so a fresh run creates tables, indexes, and foreign keys; a second run skips them cleanly.
 
