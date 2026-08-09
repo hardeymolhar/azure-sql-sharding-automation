@@ -62,23 +62,7 @@ requests and relocate customers as demand changes.
 | Growing customer base | Add shards rather than scale one database vertically. |
 | Constrained budget and RBAC | Basic tier (5 DTU, 2 GB) across multiple low-cost databases. |
 
-### Why not Hyperscale
 
-Hyperscale is the right answer for most databases that outgrow their tier — 128 TB,
-read replicas, no application changes. It loses here on three points:
-
-- **Writes still funnel through one primary.** Named replicas scale reads only. A
-  payment ledger is write-dominated, so the ceiling remains.
-- **One database, one restore timeline.** Recovering one customer would rewind all
-  of them. Each shard has its own PITR.
-- **Placement is per-database.** Moving a customer to different compute, tier, or
-  region needs a database boundary. Row-level security partitions visibility, not
-  resources.
-
-Reverse any of these — read-heavy, no engineering capacity, or size alone as the
-problem — and Hyperscale wins.
-
-**Why this project exists.** Vertical scaling — buying more vCores — eventually stops working. A single Azure SQL database has one primary replica, and every write in the system funnels through it. When write throughput hits that ceiling, sharding adds capacity by adding databases, each with its own primary. This project keeps those databases under one logical SQL server because that is the simpler and common production starting point: one server-level management boundary, multiple database-level write primaries, and no extra cross-server routing complexity until the workload actually needs it.
 
 ---
 
@@ -122,13 +106,40 @@ flowchart LR
     class S1,S2,S3,S4,S5,S6 step
 ```
 
-*Captured from the Azure portal after `terraform apply`: `demo-db-shard-00` through `demo-db-shard-04` (the five shards), `demo-db-smm` (the routing catalog), and the original single `demo-db` — every one of them `Basic: 5 DTUs`, in Central India, on the one logical server `sqlserver-stg-ind-49`. This is the intra-server layout the diagrams above describe, actually running.*
+---
+
+## Phase 2 - Automating the Deplooyment of Schemas Across Shards Using SQLCMD + Bash + Access Token 
+
+The commands below does the whole Job.
+
+```bash
+cd terraform_flat
+./deploy_shard_schema.sh
+```
+
+`deploy_shard_schema.sh` calls `sqlcmd -i schema/shard-tables.sql` against every shard, running the same idempotent DDL on each. The DDL itself is guarded throughout (every `CREATE`/`ALTER` protected by `IF OBJECT_ID(...) IS NULL` / `IndexProperty(...) IS NULL`), so a fresh run creates tables, indexes, and foreign keys; a second run skips them cleanly.
+
+### Verifying it worked
+
+![deploy_shard_schema.sh applying the schema to all five shards in a single run](/docs/images/sharding-confirmation.png)
+
+*One invocation, five databases. The script walks `demo-db-shard-00` through `demo-db-shard-04` in order, reporting `(7 rows affected)` against each — that is the `MERGE` seeding the seven currency rows into `tbl_currencies` — and closes on `Schema deployed to every shard.` The `schema:` line at the top names the single file being applied.*
+
+That file is [`schema/shard-tables.sql`](/terraform_flat/schema/shard-tables.sql), applied unmodified to every shard by [`deploy_shard_schema.sh`](/terraform_flat/deploy_shard_schema.sh). One script for all five is not just convenience — it is what makes the shards interchangeable. The routing layer can send a customer to any of them precisely because none of them differs.
+
+The portal confirms what actually landed:
+
+![Azure portal: the deployed tables, columns and indexes on demo-db-shard-00](/docs/videos/sharding.gif)
+
+[![Watch Shard Schema](https://img.shields.io/badge/Watch-Shard_Schema-0078D4?style=for-the-badge&logo=microsoftazure)](/docs/videos/sharding.mp4)
+
+*Recorded against **`demo-db-shard-00` alone, not all five** — the loop is what the screenshot above proves; this is a closer look at one of its results, kept to a single database for brevity. The tree holds the four tables the script creates — `tbl_bulk_transactions`, `tbl_currencies`, `tbl_transactions`, `tbl_users` — and `tbl_transactions` carries all seven of its indexes: `PK_tbl_transactions` clustered, five `IX_transactions_*`, and the filtered `UX_transactions_reference`. Worth noticing that `customer_id` leads both `tbl_transactions` and `tbl_users`. The shard key is the first column of every table and every index, which is what keeps a customer-filtered query inside one shard instead of fanning out across all five.*
 
 ---
 
-## Phase 1 - Create the Shard Map Manager — a catalog database holding the routing map and register the five shard databases with it
+## Phase 3 - Create the Shard Map Manager — a catalog database holding the routing map and register the five shard databases with it
 
-That is the entire scope. Phase 1 creates no application tables and moves no data. It builds the directory that later phases depend on.
+That is the entire scope. Phase 3 creates no application tables and moves no data. It builds the directory that later phases depend on.
 
 
 ### Why routing comes first
@@ -201,7 +212,7 @@ To independently verify the bootstrap results, the `__ShardManagement` database 
 [![Watch Schema Confirmation](https://img.shields.io/badge/Watch-Schema_Confirmation-0078D4?style=for-the-badge&logo=microsoftazure)](/docs/videos/Schema_Confirmation.mp4)
 
 
-## What Phase 1 actually built
+## What Phase 3 actually built
 
 ```mermaid
 flowchart LR
@@ -275,32 +286,3 @@ KeyVaultSecret secret = await secretClient.GetSecretAsync(secretName);
 ```
 
 This replaces an earlier approach that relied on a `SQL_PASSWORD` environment variable. The password now exists only in memory for the lifetime of the connection and is never printed or written to disk.
-
-
-
-## Phase 2 - Automating the Deplooyment of Schemas Across Shards Using SQLCMD + Bash + Access Token 
-
-The commands below does the whole Job.
-
-```bash
-cd terraform_flat
-./deploy_shard_schema.sh
-```
-
-`deploy_shard_schema.sh` calls `sqlcmd -i schema/shard-tables.sql` against every shard, running the same idempotent DDL on each. The DDL itself is guarded throughout (every `CREATE`/`ALTER` protected by `IF OBJECT_ID(...) IS NULL` / `IndexProperty(...) IS NULL`), so a fresh run creates tables, indexes, and foreign keys; a second run skips them cleanly.
-
-### Verifying it worked
-
-![deploy_shard_schema.sh applying the schema to all five shards in a single run](/docs/images/sharding-confirmation.png)
-
-*One invocation, five databases. The script walks `demo-db-shard-00` through `demo-db-shard-04` in order, reporting `(7 rows affected)` against each — that is the `MERGE` seeding the seven currency rows into `tbl_currencies` — and closes on `Schema deployed to every shard.` The `schema:` line at the top names the single file being applied.*
-
-That file is [`schema/shard-tables.sql`](/terraform_flat/schema/shard-tables.sql), applied unmodified to every shard by [`deploy_shard_schema.sh`](/terraform_flat/deploy_shard_schema.sh). One script for all five is not just convenience — it is what makes the shards interchangeable. The routing layer can send a customer to any of them precisely because none of them differs.
-
-The portal confirms what actually landed:
-
-![Azure portal: the deployed tables, columns and indexes on demo-db-shard-00](/docs/videos/sharding.gif)
-
-[![Watch Shard Schema](https://img.shields.io/badge/Watch-Shard_Schema-0078D4?style=for-the-badge&logo=microsoftazure)](/docs/videos/sharding.mp4)
-
-*Recorded against **`demo-db-shard-00` alone, not all five** — the loop is what the screenshot above proves; this is a closer look at one of its results, kept to a single database for brevity. The tree holds the four tables the script creates — `tbl_bulk_transactions`, `tbl_currencies`, `tbl_transactions`, `tbl_users` — and `tbl_transactions` carries all seven of its indexes: `PK_tbl_transactions` clustered, five `IX_transactions_*`, and the filtered `UX_transactions_reference`. Worth noticing that `customer_id` leads both `tbl_transactions` and `tbl_users`. The shard key is the first column of every table and every index, which is what keeps a customer-filtered query inside one shard instead of fanning out across all five.*
