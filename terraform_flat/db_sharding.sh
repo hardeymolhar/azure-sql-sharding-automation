@@ -5,7 +5,7 @@ set -euo pipefail
 # terraform_flat — Phase 1 shard bootstrap
 # -----------------------------------------------------------------------------
 # Creates the Shard Map Manager catalog inside the SMM database and registers the
-# five shard databases with it, by running the ShardingDemo .NET program.
+# five shard databases with it, by running the RangeShardingDemo .NET program.
 #
 # WHAT CHANGED AND WHY
 #
@@ -13,9 +13,9 @@ set -euo pipefail
 # then ran nothing. Two problems with that block:
 #
 #   1. It required the operator to `export SQL_PASSWORD=...` by hand, because
-#      ShardingDemo read the password from the environment. That puts the SQL
+#      RangeShardingDemo read the password from the environment. That puts the SQL
 #      admin password in shell history, in the environment of every child
-#      process, and in `ps -e` output. ShardingDemo now reads it from Key Vault
+#      process, and in `ps -e` output. RangeShardingDemo now reads it from Key Vault
 #      (secret `sql-admin-password`, created by security.tf:131-137) using the
 #      operator's own Azure identity, so SQL_PASSWORD no longer exists anywhere.
 #
@@ -33,7 +33,7 @@ set -euo pipefail
 #   * your current public IP is in the vault's ip_rules — security.tf:49-53 sets
 #     default_action = "Deny" with the IP captured at apply time
 #
-# Safe to re-run: every step in ShardingDemo is TryGet-then-Create.
+# Safe to re-run: every step in RangeShardingDemo is TryGet-then-Create.
 #
 #   ./db_sharding.sh
 # =============================================================================
@@ -63,7 +63,7 @@ KEY_VAULT_URL="$(terraform output -raw key_vault_uri)"
 export KEY_VAULT_URL
 
 # Name of the Key Vault secret holding the SQL admin password. Must match
-# azurerm_key_vault_secret.sql_admin_password.name (security.tf:132). ShardingDemo
+# azurerm_key_vault_secret.sql_admin_password.name (security.tf:132). RangeShardingDemo
 # defaults to this same value, so it is passed explicitly only to keep the two
 # sides visibly in agreement.
 export SQL_PASSWORD_SECRET_NAME='sql-admin-password'
@@ -89,4 +89,4 @@ echo "  vault:    $KEY_VAULT_URL"
 echo "  secret:   $SQL_PASSWORD_SECRET_NAME (fetched by the app, never exported)"
 echo
 
-dotnet run --project ./ShardingDemo/ShardingDemo.csproj
+dotnet run --project ./RangeShardingDemo/RangeShardingDemo.csproj

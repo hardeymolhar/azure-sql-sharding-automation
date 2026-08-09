@@ -10,15 +10,15 @@ set -euo pipefail
 # script only has to get that one file onto every shard -- it adds no
 # idempotency of its own beyond being safe to re-run.
 #
-# WHY sqlcmd + an Entra access token, not the ShardingDemo .NET app
+# WHY sqlcmd + an Entra access token, not the RangeShardingDemo .NET app
 #
-# ShardingDemo's SqlConnection is built and owned internally by the Elastic
+# RangeShardingDemo's SqlConnection is built and owned internally by the Elastic
 # Database Client Library (see docs/database-sharding.md Decision 4) -- there
 # is no seam to run arbitrary DDL through it, and it talks SQL auth to ONE
 # database (the catalog), not to FIVE (the shards). sqlcmd -i understands GO
 # batch separators natively, which SqlClient does not, and accepts an Entra
 # access token directly (-G -P <token file>), so this script needs nothing
-# ShardingDemo needed: no Key Vault, no SQL password. It reuses the exact
+# RangeShardingDemo needed: no Key Vault, no SQL password. It reuses the exact
 # token-acquisition pattern already proven in
 # scripts/shell/test-env/identity.sh. Full reasoning: docs/database-sharding.md
 # Decision 5.

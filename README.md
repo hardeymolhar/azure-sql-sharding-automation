@@ -48,17 +48,17 @@ A horizontally sharded, multi-write-primary Azure SQL platform — built and ver
 
 ## The scenario
 
-A SaaS payment processing platform serving many business customers. Each customer
+A SaaS payment processing platform serving millions of customers. Each customer
 owns its own users, payment batches, and transaction history. The platform scales
-horizontally by distributing customers across multiple Azure SQL databases. A List
-Shard Map maps each `customer_id` to its shard, letting the application route
-requests and relocate customers as demand changes.
+horizontally by distributing customers across multiple Azure SQL databases. A Range
+Shard Map maps contiguous bands of `customer_id` to each shard, letting the
+application route every request by key.
 
 | Requirement | Design consequence |
 |---|---|
 | Write throughput beyond one primary's ceiling | Multiple write primaries — the one thing no single database provides. |
 | ~90% of requests target a single customer | `customer_id` as shard key, so most queries hit exactly one shard. |
-| Per-customer restore and placement | Each customer lives on one shard, so restore and relocation are scoped to them. |
+| Per-customer restore | Each customer lives on one shard, so restore is scoped to them. |
 | Growing customer base | Add shards rather than scale one database vertically. |
 | Constrained budget and RBAC | Basic tier (5 DTU, 2 GB) across multiple low-cost databases. |
 
@@ -78,31 +78,49 @@ read replicas, no application changes. It loses here on three points:
 Reverse any of these — read-heavy, no engineering capacity, or size alone as the
 problem — and Hyperscale wins.
 
-### Why a List Shard Map
+### Why a Range Shard Map
 
-The Elastic Database Client Library supports two map types: List maps (discrete
-key values → one shard each) and Range maps (a span of values → one shard).
-Business customers are discrete entities, not a continuous range — the set of
-customer IDs are chosen independently and have no natural ordering that would
-map evenly onto shard boundaries. A List map is therefore correct here.
+The platform is a single SaaS application serving millions of customers. Because
+customers are not independent tenants and the primary requirement is horizontal
+distribution across databases, `customer_id` ranges provide a natural routing
+model. List mapping would add individual-key placement flexibility that this
+architecture does not currently require.
 
-| Characteristic | List map | Range map |
+```
+                1 SaaS application
+                        ↓
+                Millions of customers
+                        ↓
+                customer_id = shard key
+                        ↓
+                5 Azure SQL databases
+```
+
+The goal is primarily to distribute millions of customers across a fixed set of
+shards. With no requirement to move individual customers independently, Range
+mapping fits that model naturally — each shard owns one contiguous band of
+customer IDs:
+
+```
+Customer IDs
+
+1 ─────── 2M ─────── 4M ─────── 6M ─────── 8M ─────── 10M
+   Shard 0     Shard 1     Shard 2     Shard 3     Shard 4
+```
+
+| Characteristic | Range map | List map |
 |---|---|---|
-| **Map type** | One key value → one shard | A span of values → one shard |
-| **Use case** | Discrete entities: customers, tenants, devices | Continuous values, typically dates or sequences |
-| **Rebalancing** | Move one customer at a time; no boundary redefinition | Shift boundaries, can move many entities at once |
+| **Map type** | A span of values → one shard | One key value → one shard |
+| **Catalog size** | 5 rows — one per band, regardless of customer count | One row per customer — millions of rows |
+| **New customer onboarding** | Nothing to do: any ID inside a registered band routes automatically | One `CreatePointMapping` call per customer |
+| **Placement control** | Band-level; moving one customer means splitting a range | Per-customer, at the cost of per-customer bookkeeping |
 
-A List map's key advantage for this scenario: it enables fine-grained rebalancing.
-When a single customer becomes a hot shard (a high-value or fast-growing business
-customer consuming disproportionate I/O), that customer can be relocated to a less-loaded
-shard individually — the shard map records one new mapping, and no other customer
-is affected. A Range map would require splitting the range that contains that customer,
-moving a _cohort_ of customers, which risks overloading a different shard.
-
-The anti-pattern a List map prevents: a monotonic shard key (timestamp or
-auto-incrementing ID). Every new row would land on whichever shard owns the
-current range — one shard running hot while the others sit idle. That's the exact
-bottleneck sharding is meant to eliminate.
+Range mapping's advantage at this scale: the routing catalog stays five rows
+wide no matter how many millions of customers exist, and signup requires no
+mapping write at all — an ID that falls inside a registered band routes from the
+moment it is issued. The trade accepted is placement granularity: relocating a
+single hot customer would mean `SplitMapping` on its band first. That
+flexibility is not a current requirement, so the simpler model wins.
 
 **Why this project exists.** Vertical scaling — buying more vCores — eventually stops working. A single Azure SQL database has one primary replica, and every write in the system funnels through it. When write throughput hits that ceiling, sharding adds capacity by adding databases, each with its own primary. This project keeps those databases under one logical SQL server because that is the simpler and common production starting point: one server-level management boundary, multiple database-level write primaries, and no extra cross-server routing complexity until the workload actually needs it.
 
@@ -241,9 +259,9 @@ flowchart LR
     class OUT result
 ```
 
-The bootstrap — [`terraform_flat/ShardingDemo/`](/terraform_flat/ShardingDemo/) — verifies itself. After registering the shards, it reads them back from the shard catalog. The reported shard count is therefore a round-trip validation through `ShardsGlobal`, confirming that the registrations were persisted rather than simply echoing the input provided to the bootstrap.
+The bootstrap — [`terraform_flat/RangeShardingDemo/`](/terraform_flat/RangeShardingDemo/) — verifies itself. After registering the shards, it reads them back from the shard catalog. The reported shard count is therefore a round-trip validation through `ShardsGlobal`, confirming that the registrations were persisted rather than simply echoing the input provided to the bootstrap.
 
-![ShardingDemo creating the catalog, registering all five shards, and validating the result](/docs/videos/dotnet-confirmation.gif)
+![The bootstrap creating the catalog, registering all five shards, and validating the result](/docs/videos/dotnet-confirmation.gif)
 
 [![Watch DotNet Confirmation](https://img.shields.io/badge/Watch-DotNet_Confirmation-512BD4?style=for-the-badge&logo=dotnet)](/docs/videos/dotnet-confirmation.mp4)
 
@@ -269,7 +287,7 @@ flowchart LR
     subgraph BUILD["Build steps"]
         direction TB
         TF["<b>Terraform</b><br/>creates 6 empty databases<br/><br/><i>for_each, not count —<br/>removing one shard must not<br/>renumber and recreate the rest</i>"]
-        NET["<b>.NET — Elastic DB Client Library</b><br/>CreateSqlShardMapManager<br/>CreateListShardMap&lt;int&gt;<br/>CreateShard x5<br/><br/><i>DDL disguised as a constructor</i>"]
+        NET["<b>.NET — Elastic DB Client Library</b><br/>CreateSqlShardMapManager<br/>CreateRangeShardMap&lt;int&gt;<br/>CreateShard x5<br/>CreateRangeMapping x5<br/><br/><i>DDL disguised as a constructor</i>"]
         TF --> NET
     end
 
@@ -316,7 +334,7 @@ flowchart LR
     class OUT result
 ```
 
-Those three calls in the `.NET` node are the whole of the bootstrap. The project is two files — [`Program.cs`](/terraform_flat/ShardingDemo/Program.cs) and its `.csproj` — in [`terraform_flat/ShardingDemo/`](/terraform_flat/ShardingDemo/).
+Those four calls in the `.NET` node are the whole of the bootstrap. The project is two files — [`Program.cs`](/terraform_flat/RangeShardingDemo/Program.cs) and its `.csproj` — in [`terraform_flat/RangeShardingDemo/`](/terraform_flat/RangeShardingDemo/).
 
 ### Where the SQL admin password comes from
 

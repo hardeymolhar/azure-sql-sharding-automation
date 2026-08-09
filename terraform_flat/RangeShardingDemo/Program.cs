@@ -96,36 +96,38 @@ class Program
                 Console.WriteLine("[✓] Shard Map Manager created\n");
             }
 
-            // Step 5: Create or get the ListShardMap<int> for CustomerShardMap
+            // Step 5: Create or get the RangeShardMap<int> for CustomerShardMap
             Console.WriteLine("[*] Creating CustomerShardMap (shard key: CustomerId as int)...");
-            ListShardMap<int> shardMap = null;
+            RangeShardMap<int> shardMap = null;
 
-            if (smm.TryGetListShardMap<int>("CustomerShardMap", out var existingMap))
+            if (smm.TryGetRangeShardMap<int>("CustomerShardMap", out var existingMap))
             {
                 shardMap = existingMap;
                 Console.WriteLine("[✓] Shard map 'CustomerShardMap' already exists\n");
             }
             else
             {
-                shardMap = smm.CreateListShardMap<int>("CustomerShardMap");
+                shardMap = smm.CreateRangeShardMap<int>("CustomerShardMap");
                 Console.WriteLine("[✓] Shard map 'CustomerShardMap' created\n");
             }
 
-            // Step 6: Define shard locations (5 databases)
-            var shardLocations = new List<(string DatabaseName, int ShardNumber)>
+            // Step 6: Define shard locations (5 databases), each owning a contiguous
+            // band of customer IDs. Range<int> is low-inclusive, high-exclusive:
+            // [1, 2M) on shard 0, [2M, 4M) on shard 1, ... [8M, 10M) on shard 4.
+            var shardLocations = new List<(string DatabaseName, int ShardNumber, int RangeLow, int RangeHigh)>
             {
-                ("demo-db-shard-00", 0),
-                ("demo-db-shard-01", 1),
-                ("demo-db-shard-02", 2),
-                ("demo-db-shard-03", 3),
-                ("demo-db-shard-04", 4)
+                ("demo-db-shard-00", 0, 1,         2_000_000),
+                ("demo-db-shard-01", 1, 2_000_000, 4_000_000),
+                ("demo-db-shard-02", 2, 4_000_000, 6_000_000),
+                ("demo-db-shard-03", 3, 6_000_000, 8_000_000),
+                ("demo-db-shard-04", 4, 8_000_000, 10_000_000)
             };
 
             // Step 7: Register each shard
             Console.WriteLine("[*] Registering shards...");
             var registeredShards = new List<Shard>();
 
-            foreach (var (dbName, shardNum) in shardLocations)
+            foreach (var (dbName, shardNum, _, _) in shardLocations)
             {
                 try
                 {
@@ -153,13 +155,52 @@ class Program
 
             Console.WriteLine($"\n[✓] All {registeredShards.Count} shards registered successfully\n");
 
-            // Step 8: Validate SMM is operational
+            // Step 7b: Map each shard's customer-ID band onto it. Same
+            // check-then-create idiom as the shards themselves: a band that is
+            // already mapped is skipped, so re-running is safe.
+            Console.WriteLine("[*] Creating range mappings...");
+
+            for (var i = 0; i < shardLocations.Count; i++)
+            {
+                var (dbName, shardNum, rangeLow, rangeHigh) = shardLocations[i];
+                var range = new Range<int>(rangeLow, rangeHigh);
+
+                try
+                {
+                    if (shardMap.GetMappings(range).Any())
+                    {
+                        Console.WriteLine($"    [✓] [{rangeLow:N0}, {rangeHigh:N0}) -> {dbName} (already mapped)");
+                    }
+                    else
+                    {
+                        shardMap.CreateRangeMapping(range, registeredShards[i]);
+                        Console.WriteLine($"    [✓] [{rangeLow:N0}, {rangeHigh:N0}) -> {dbName} (mapped)");
+                    }
+                }
+                catch (ShardManagementException ex)
+                {
+                    Console.WriteLine($"    [✗] [{rangeLow:N0}, {rangeHigh:N0}) -> {dbName} - ERROR: {ex.Message}");
+                    throw;
+                }
+            }
+
+            Console.WriteLine($"\n[✓] All {shardLocations.Count} range mappings in place\n");
+
+            // Step 8: Validate SMM is operational. Both lists are re-read from the
+            // catalog, not echoed from the input above — a genuine round trip.
             Console.WriteLine("[*] Validating Shard Map Manager...");
             var allShards = shardMap.GetShards().ToList();
             Console.WriteLine($"    Total shards in map: {allShards.Count}");
             foreach (var shard in allShards)
             {
                 Console.WriteLine($"    - {shard.Location.Database} on {shard.Location.Server}");
+            }
+
+            var allMappings = shardMap.GetMappings().ToList();
+            Console.WriteLine($"    Total range mappings in map: {allMappings.Count}");
+            foreach (var mapping in allMappings)
+            {
+                Console.WriteLine($"    - [{mapping.Value.Low:N0}, {mapping.Value.High:N0}) -> {mapping.Shard.Location.Database}");
             }
 
             Console.WriteLine("\n[✓] Phase 1 Complete: Shard Map Manager is ready for Phase 2\n");
@@ -170,7 +211,8 @@ class Program
             Console.WriteLine("   - Run the banking schema DDL on each shard database");
             Console.WriteLine("   - Verify CustomerId column exists on all tables\n");
 
-            Console.WriteLine("2. Populate mappings (Phase 3):");
+            Console.WriteLine("2. Populate data (Phase 3):");
+            Console.WriteLine("   - Range mappings are already in place; route every row through them");
             Console.WriteLine("   - Use this connection string to shard map manager:");
             Console.WriteLine($"   - {displayConnString}\n");
 
