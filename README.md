@@ -2,12 +2,51 @@
 
 # AZURE SQL DATABASE SHARDING
 
+A horizontally sharded, multi-write-primary Azure SQL platform — built and verified end-to-end on Basic tier.
 
-## The scenario
-
-> Fictional scenario. Available RBAC permits Basic-tier databases only, so this
+> **Fictional scenario.** Available RBAC permits Basic-tier databases only, so this
 > simulates a sharded platform rather than sizing one for production. Every
 > routing and rebalancing mechanism behaves identically at any service tier.
+
+---
+
+## What was built
+
+```
+                    Application
+                         |
+                         | 1. "I need customer 1001"
+                         v
+              ┌─────────────────────┐
+              │  Shard Map Manager  │   demo-db-smm
+              │  (routing catalog)  │   Basic, 2 GB
+              └─────────────────────┘
+                         |
+                         | 2. "That's on shard-00"
+                         v
+    ┌────────┬────────┬────────┬────────┬────────┐
+    │shard-00│shard-01│shard-02│shard-03│shard-04│
+    │  2 GB  │  2 GB  │  2 GB  │  2 GB  │  2 GB  │
+    └────────┴────────┴────────┴────────┴────────┘
+              All on sqlserver-stg-ind-49
+```
+
+![Azure portal: five shard databases plus the routing catalog, all Basic tier on one logical server](/docs/images/db-sharding.png)
+
+*Captured from the Azure portal after `terraform apply`: `demo-db-shard-00` through `demo-db-shard-04` (the five shards), `demo-db-smm` (the routing catalog), and the original single `demo-db` — every one of them `Basic: 5 DTUs`, in Central India, on the one logical server `sqlserver-stg-ind-49`. This is the intra-server layout the diagram above describes, actually running.*
+
+---
+
+## What it proves
+
+- **Five independent write primaries** under one logical server, each with its own transaction log. No single write bottleneck.
+- **Customer-to-shard routing verified two independent ways** — by the .NET bootstrap reading its own writes, and by direct SQL inspection of the catalog. One reader can fake it; two that share no code cannot.
+- **Identical schema deployed to all shards in one run**, with idempotent DDL that proves safety across re-runs. A single SQL file applied 5 times produces the same result every time.
+- **Zero secrets in the repository** — SQL admin password resolved from Azure Key Vault at runtime, exists only in memory.
+
+---
+
+## The scenario
 
 A SaaS payment processing platform serving many business customers. Each customer
 owns its own users, payment batches, and transaction history. The platform scales
@@ -38,45 +77,14 @@ read replicas, no application changes. It loses here on three points:
 
 Reverse any of these — read-heavy, no engineering capacity, or size alone as the
 problem — and Hyperscale wins.
----
-
-## Project objective
-
-Build a working, horizontally sharded Azure SQL Database environment for a multi-tenant banking ledger, using the common production pattern of **one Azure SQL logical server hosting multiple shard databases**. This is intra-server sharding, not sharding by spreading databases across different SQL servers. The goal is to document the architectural reasoning at every step — not just the commands.
-
-The finished system will:
-
-- Distribute customer transaction data across **five Azure SQL databases on the same logical server** instead of one database
-- Route each query to the correct database automatically, using the customer ID
-- Support adding capacity by adding databases, not by buying a bigger one
-- Run entirely on the **Basic tier**, proving the pattern works without premium spend
 
 **Why this project exists.** Vertical scaling — buying more vCores — eventually stops working. A single Azure SQL database has one primary replica, and every write in the system funnels through it. When write throughput hits that ceiling, sharding adds capacity by adding databases, each with its own primary. This project keeps those databases under one logical SQL server because that is the simpler and common production starting point: one server-level management boundary, multiple database-level write primaries, and no extra cross-server routing complexity until the workload actually needs it.
 
 ---
 
+## Architecture — build & operate
 
-## Architecture at a glance
-
-```
-                    Application
-                         |
-                         | 1. "I need customer 1001"
-                         v
-              ┌─────────────────────┐
-              │  Shard Map Manager  │   demo-db-smm
-              │  (routing catalog)  │   Basic, 2 GB
-              └─────────────────────┘
-                         |
-                         | 2. "That's on shard-00"
-                         v
-    ┌────────┬────────┬────────┬────────┬────────┐
-    │shard-00│shard-01│shard-02│shard-03│shard-04│
-    │  2 GB  │  2 GB  │  2 GB  │  2 GB  │  2 GB  │
-    └────────┴────────┴────────┴────────┴────────┘
-              All on sqlserver-stg-ind-49
-```
-
+The two diagrams below show the high-level build and operations pipelines:
 
 ```mermaid
 flowchart LR
@@ -89,27 +97,9 @@ flowchart LR
 
     P0 --> P1 --> P2 --> P3 --> P4
 
-    subgraph RESULT["What you end up with"]
-        direction LR
-        DIR["<b>Directory</b><br/>demo-db-smm<br/><br/>Customer 1001 → DB 1<br/>Customer 1002 → DB 3"]
-        DIR --> DB1["<b>Database 1</b>"]
-        DIR --> DB2["<b>Database 2</b>"]
-        DIR --> DB3["<b>Database 3</b>"]
-        DIR --> DB4["<b>Database 4</b>"]
-        DIR --> DB5["<b>Database 5</b>"]
-    end
-
-    P4 --> RESULT
-
     classDef step fill:#1f3a5f,stroke:#4a90d9,color:#e8f0fa
-    classDef dir fill:#2d4a2b,stroke:#5fa85a,color:#e8f5e8
-    classDef db fill:#3d3520,stroke:#c9a227,color:#faf3e0
-
     class P0,P1,P2,P3,P4 step
-    class DIR dir
-    class DB1,DB2,DB3,DB4,DB5 db
 ```
-
 
 ```mermaid
 flowchart LR
@@ -128,33 +118,9 @@ flowchart LR
 
     S1 --> S2 --> S3 --> S4 --> S5 --> S6
 
-    subgraph RESULT["What you end up with"]
-        direction LR
-        DIR["<b>Catalog</b><br/>demo-db-smm<br/><br/>Customer 1001 → Shard 0<br/>Customer 1002 → Shard 2"]
-        DIR --> D0["<b>Shard 0</b>"]
-        DIR --> D1["<b>Shard 1</b>"]
-        DIR --> D2["<b>Shard 2</b>"]
-        DIR --> D3["<b>Shard 3</b>"]
-        DIR --> D4["<b>Shard 4</b>"]
-    end
-
-    S6 --> RESULT
-
     classDef step fill:#1f3a5f,stroke:#4a90d9,color:#e8f0fa
-    classDef dir fill:#2d4a2b,stroke:#5fa85a,color:#e8f5e8
-    classDef db fill:#3d3520,stroke:#c9a227,color:#faf3e0
-
     class S1,S2,S3,S4,S5,S6 step
-    class DIR dir
-    class D0,D1,D2,D3,D4 db
 ```
-
-
-
-
-Six sharding databases total: five that hold data, one that holds the routing map.
-
-![Azure portal: five shard databases plus the routing catalog, all Basic tier on one logical server](/docs/images/db-sharding.png)
 
 *Captured from the Azure portal after `terraform apply`: `demo-db-shard-00` through `demo-db-shard-04` (the five shards), `demo-db-smm` (the routing catalog), and the original single `demo-db` — every one of them `Basic: 5 DTUs`, in Central India, on the one logical server `sqlserver-stg-ind-49`. This is the intra-server layout the diagrams above describe, actually running.*
 
