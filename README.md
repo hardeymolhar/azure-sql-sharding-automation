@@ -17,11 +17,11 @@ flowchart LR
     
     APP --> MAP
 
-    MAP --> S0["Shard 00<br/>1–2M"]
-    MAP --> S1["Shard 01<br/>2–4M"]
-    MAP --> S2["Shard 02<br/>4–6M"]
-    MAP --> S3["Shard 03<br/>6–8M"]
-    MAP --> S4["Shard 04<br/>8–10M"]
+    MAP --> S0["Shard 00<br/>1–400k"]
+    MAP --> S1["Shard 01<br/>400k–800k"]
+    MAP --> S2["Shard 02<br/>800k–1.2M"]
+    MAP --> S3["Shard 03<br/>1.2M–1.6M"]
+    MAP --> S4["Shard 04<br/>1.6M–2M"]
 ```
 
 ![Azure portal: five shard databases plus the routing catalog, all Basic tier on one logical server](/docs/images/db-sharding.png)
@@ -66,11 +66,11 @@ flowchart TD
     B --> C["customer_id<br/>Shard Key"]
     C --> D["Range Shard Map"]
 
-    D --> S0["Shard 0<br/>Customer IDs 1–2M"]
-    D --> S1["Shard 1<br/>Customer IDs 2M–4M"]
-    D --> S2["Shard 2<br/>Customer IDs 4M–6M"]
-    D --> S3["Shard 3<br/>Customer IDs 6M–8M"]
-    D --> S4["Shard 4<br/>Customer IDs 8M–10M"]
+    D --> S0["Shard 0<br/>Customer IDs 1–400k"]
+    D --> S1["Shard 1<br/>Customer IDs 400k–800k"]
+    D --> S2["Shard 2<br/>Customer IDs 800k–1.2M"]
+    D --> S3["Shard 3<br/>Customer IDs 1.2M–1.6M"]
+    D --> S4["Shard 4<br/>Customer IDs 1.6M–2M"]
 ```
 
 
@@ -93,15 +93,19 @@ flowchart TD
 
     I --> J["THIS PROJECT"]
 ```
-This platform is a single SaaS application serving millions of customers. customer_id is therefore the natural placement key. Because individual customer placement is not required, customers can be grouped into contiguous ranges, making Range Shard Map the simpler routing model.
+This platform is a single SaaS application serving millions of customers, making `customer_id` the natural placement key. Because individual customer placement is not required and customers can be distributed naturally into contiguous `customer_id` ranges, a **Range Shard Map** provides the simpler routing model. A **List Shard Map** would be more appropriate if individual customers or tenants needed to be placed and moved independently.
 
-```
-Customer IDs
+The distinction I'd remember
+Multi-tenant: if the tenant is the unit you need to place independently, use the tenant as the shard key and List mapping is a natural fit.
 
-1 ─────── 2M ─────── 4M ─────── 6M ─────── 8M ─────── 10M
-   Shard 0     Shard 1     Shard 2     Shard 3     Shard 4
-```
+Single-tenant: if customers are simply the population being distributed across databases and individual customer placement isn't required, customer_id ranges make Range mapping the natural fit.
 
+Customer IDs (range shard map, [low, high) — half-open)
+
+0 ────── 400k ────── 800k ────── 1.2M ────── 1.6M ────── 2M
+  Shard 0    Shard 1     Shard 2     Shard 3     Shard 4
+
+[0, 400k)  [400k, 800k)  [800k, 1.2M)  [1.2M, 1.6M)  [1.6M, 2M)
 Each shard owns one contiguous band. The routing catalog stays five rows wide
 no matter how many millions of customers exist, and a new customer needs no
 mapping write at all — an ID that falls inside a registered band routes from
@@ -249,145 +253,144 @@ flowchart LR
 
 The bootstrap — [`terraform_flat/RangeShardingDemo/`](/terraform_flat/RangeShardingDemo/) — verifies itself. After registering the shards, it reads them back from the shard catalog. The reported shard count is therefore a round-trip validation through `ShardsGlobal`, confirming that the registrations were persisted rather than simply echoing the input provided to the bootstrap.
 
-![The bootstrap creating the catalog, registering all five shards, and validating the result](/docs/videos/dotnet-confirmation.gif)
+![The bootstrap creating the catalog, registering all five shards with their range mappings, and validating the result](/docs/videos/dotnet-confirmation.gif)
 
 [![Watch DotNet Confirmation](https://img.shields.io/badge/Watch-DotNet_Confirmation-512BD4?style=for-the-badge&logo=dotnet)](/docs/videos/dotnet-confirmation.mp4)
 
 To independently verify the bootstrap results, the `__ShardManagement` database is queried in Azure SQL. The catalog confirms that the shard map was created successfully and that all five shard registrations persisted as expected.
 
-![Querying the __ShardManagement catalog in demo-db-smm: the shard map and all five registered shards](/docs/videos/schema-confirmation.gif)
+![Querying the __ShardManagement catalog in demo-db-smm: CustomerShardMap, its five registered shards, and the five range mappings](/docs/videos/schema-confirmation.gif)
 
 [![Watch Schema Confirmation](https://img.shields.io/badge/Watch-Schema_Confirmation-0078D4?style=for-the-badge&logo=microsoftazure)](/docs/videos/Schema_Confirmation.mp4)
 
+---
 
-## Implementation details
+## Phase 4 — Data Dependent Routing
 
-<details>
-<summary><b>Shard Map Manager internals — how the catalog is actually built</b></summary>
+Phase 3 built the routing catalog; Phase 4 proves it works by loading real data through it. The loader in [`terraform_flat/ShardSeeder/`](/terraform_flat/ShardSeeder/) never decides where a customer's data goes — for every customer, it asks the routing catalog, gets pointed to the correct one of the five databases, and writes that customer's users, payment batches, and transactions there, double-checking the placement each time. Once loading finishes, a separate, independent check re-reads every database from scratch to confirm every row landed exactly where the catalog said it should — and the whole process can be safely paused and resumed without losing or duplicating data. It even survives the lab being rebuilt: before skipping a database its local progress notes call complete, the loader checks the data is actually there — if the databases came back empty, it discards the stale notes and reloads them automatically.
+
+Here's how a single write finds its home — the routing catalog from Phase 3, consulted live on every call:
+
+```mermaid
+flowchart TD
+
+    APP["<b>1. The seeder wants to write</b><br/>rows for customer 1,234,567<br/><br/><i>it does not know — or say —<br/>which database that is</i>"]
+
+    CRED["<b>2. OpenConnectionForKey(1234567, …)</b><br/>the connection string it hands over<br/>carries login credentials ONLY<br/><br/><i>no server name, no database name —<br/>two blanks only the map can fill</i>"]
+
+    subgraph SMM["demo-db-smm — the routing catalog"]
+        direction TB
+        M1["<b>3. ShardMappingsGlobal</b><br/>which band owns key 1,234,567?<br/><br/><i>answer: [1.2M, 1.6M) → that band's ShardId</i>"]
+        M2["<b>4. ShardsGlobal</b><br/>where does that shard live?<br/><br/><i>answer: this server, demo-db-shard-03</i>"]
+        M1 --> M2
+    end
+
+    INJ["<b>5. The map fills the blanks</b><br/>server + database injected into<br/>the connection — by the map, never the program"]
+
+    SH3["<b>6. demo-db-shard-03</b><br/>the write lands here —<br/>the only database the connection can reach"]
+
+    APP --> CRED --> M1
+    M2 --> INJ --> SH3
+
+    classDef step fill:#1f3a5f,stroke:#4a90d9,color:#e8f0fa
+    classDef store fill:#2d4a2b,stroke:#5fa85a,color:#e8f5e8
+    classDef result fill:#3a2d4a,stroke:#9a6fc9,color:#f0e8fa
+
+    class APP,CRED,INJ step
+    class M1,M2 store
+    class SH3 result
+```
+
+The connection string is the safety feature ([`ShardingCredentials.cs`](/terraform_flat/ShardSeeder/ShardingCredentials.cs)): with no server and no database in it, the program *cannot* pick a database even by accident — it never gets to decide. The map resolves the key and injects both, on every single write.
+
+> [!IMPORTANT]
+> **Verification strategy:** the same doctrine as Phase 3, applied to data instead of metadata. The seeder re-reads every shard through five checks of its own, then the portal query editor — a reader that shares no code with the seeder — confirms the same rows from outside.
+
+```bash
+cd terraform_flat
+./db_sharding.sh    # runs the Phase 3 bootstrap (a no-op once complete), then seeds
+
+# or drive the seeder directly — same environment variables, exported by db_sharding.sh
+dotnet run --project ./ShardSeeder/ShardSeeder.csproj
+```
+
+### Verifying it worked
+
+One claim — *every row landed on the shard the map assigns it* — checked twice, by two readers that share no code.
 
 ```mermaid
 flowchart LR
 
-    subgraph SUPPLY["What the operator supplies"]
-        PTR["Vault URI<br/>Secret name<br/><br/><i>pointers, not secrets</i>"]
-    end
+    W["<b>1. Seed</b><br/>every row written through<br/>OpenConnectionForKey<br/><br/><i>the claim: data lives where<br/>the map says it should</i>"]
 
-    KV["<b>Azure Key Vault</b><br/>sql-admin-password"]
-    MEM["Password resolved<br/>in memory only"]
+    SH["<b>the 5 shard databases</b><br/>tbl_users, tbl_bulk_transactions,<br/>tbl_transactions<br/><br/><i>the only things that actually<br/>know what landed</i>"]
 
-    subgraph BUILD["Build steps"]
+    subgraph SELF["Check 1 — the program checks itself"]
         direction TB
-        TF["<b>Terraform</b><br/>creates 6 empty databases<br/><br/><i>for_each, not count —<br/>removing one shard must not<br/>renumber and recreate the rest</i>"]
-        NET["<b>.NET — Elastic DB Client Library</b><br/>CreateSqlShardMapManager<br/>CreateRangeShardMap&lt;int&gt;<br/>CreateShard x5<br/>CreateRangeMapping x5<br/><br/><i>DDL disguised as a constructor</i>"]
-        TF --> NET
+        R["<b>2. Re-read</b><br/>counts, band conformance,<br/>FK orphans, DDR spot-check<br/><br/><i>fresh queries, not an echo<br/>of what was just written</i>"]
+        C["<b>3. Report</b><br/>All verification checks<br/>passed on 5 shard(s)<br/><br/><i>evidence: the console clip below</i>"]
+        R --> C
     end
 
-    subgraph SMM["demo-db-smm — an ordinary Azure SQL database"]
+    subgraph OUTSIDE["Check 2 — an outsider checks the database"]
         direction TB
-        NOTE["<i>No 'Shard Map Manager' resource type exists.<br/>This is a plain database that became the catalog<br/>only because the library wrote its schema into it.</i>"]
-        T1["<b>ShardMappingsGlobal</b><br/>the routing index — key → ShardId"]
-        T2["<b>ShardsGlobal</b><br/>shard registry — ShardId → server + database"]
-        T3["ShardMapsGlobal<br/><i>map definitions</i>"]
-        T4["ShardMapManagerGlobal<br/><i>schema version stamp</i>"]
-        T5["ShardedDatabaseSchemaInfosGlobal<br/><i>what to move when rebalancing</i>"]
-        T6["OperationsLogGlobal<br/><i>write-ahead log for crash recovery</i>"]
-        T1 -->|"two-hop join"| T2
+        Q["<b>4. Query directly</b><br/>portal query editor,<br/>COUNT + MIN/MAX(customer_id)<br/><br/><i>the program never runs</i>"]
+        V["<b>5. Confirm</b><br/>10,000 rows per shard,<br/>every id inside the shard's band<br/><br/><i>evidence: the portal clip below</i>"]
+        Q --> V
     end
 
-    subgraph SHARDS["The 5 shard databases"]
-        direction TB
-        LOCAL["<b>__ShardManagement *Local tables</b><br/>each shard holds only its own mappings<br/><br/><i>used to verify a cached route is still valid —<br/>a moved customer is caught at connect time<br/>instead of silently returning wrong data</i>"]
-    end
+    OUT["<b>Verified</b><br/>Two readers that share no code<br/>return the same answer<br/><br/><i>a bug in the seeder could fake<br/>Check 1, but never Check 2</i>"]
 
-    PTR --> KV --> MEM --> NET
-    TF --> SMM
-    TF --> SHARDS
-    NET -->|"writes __ShardManagement schema"| SMM
-    NET -->|"registers each shard,<br/>creating its local store"| SHARDS
+    W --> SH
+    SH --> R
+    SH --> Q
+    C --> OUT
+    V --> OUT
 
-    OUT["<b>Result</b><br/>Routing map lives in Azure SQL.<br/>Credential lives in Key Vault.<br/>Nothing consequential is passed in by hand."]
-
-    SMM --> OUT
-    SHARDS --> OUT
-
-    classDef supply fill:#3d3520,stroke:#c9a227,color:#faf3e0
-    classDef secret fill:#4a2030,stroke:#c95f7a,color:#fae8ee
-    classDef build fill:#1f3a5f,stroke:#4a90d9,color:#e8f0fa
+    classDef step fill:#1f3a5f,stroke:#4a90d9,color:#e8f0fa
     classDef store fill:#2d4a2b,stroke:#5fa85a,color:#e8f5e8
-    classDef note fill:#2a2a2a,stroke:#666,color:#cccccc
     classDef result fill:#3a2d4a,stroke:#9a6fc9,color:#f0e8fa
 
-    class PTR supply
-    class KV,MEM secret
-    class TF,NET build
-    class T1,T2,T3,T4,T5,T6,LOCAL store
-    class NOTE note
+    class W,R,C,Q,V step
+    class SH store
     class OUT result
 ```
 
-Those four calls in the `.NET` node are the whole of the bootstrap. The project is two files — [`Program.cs`](/terraform_flat/RangeShardingDemo/Program.cs) and its `.csproj` — in [`terraform_flat/RangeShardingDemo/`](/terraform_flat/RangeShardingDemo/).
+The seeder audits itself after loading ([`Verification.cs`](/terraform_flat/ShardSeeder/Verification.cs)): row counts, band conformance — an exact count of rows falling *outside* the bands the map assigns that shard, which must be 0 — foreign-key orphans, the deliberate distribution mix, and a DDR spot-check that asks the map cold for three sampled keys and asserts that `DB_NAME()` on the routed connection matches the database the load targeted.
 
-</details>
+![ShardSeeder verify re-reading all five shards: row counts, band conformance, FK integrity, and the DDR spot-check](/docs/videos/seeder-confirmation.gif)
 
----
+[![Watch Seeder Confirmation](https://img.shields.io/badge/Watch-Seeder_Confirmation-512BD4?style=for-the-badge&logo=dotnet)](/docs/videos/seeder-confirmation.mp4)
 
-## Security
+*`dotnet run --project ./ShardSeeder/ShardSeeder.csproj -- verify`, re-run after the load. It authenticates the way every phase does — `Credential retrieved from Key Vault (never written to the environment)` — attaches to `CustomerShardMap`, and walks all five shards. Each reports the same shape: `currencies: 7 (expected 7 from the DDL seed)`, `transactions: 10,000 (expected 10,000)`, `band conformance (transactions): 0 rows outside own bands`, both `FK integrity` lines at `0 orphaned rows`, and three `DDR: customer … →` lines — on `demo-db-shard-00` the sampled keys `1`, `200,000`, and `399,200` all route back to the database the load targeted. The run closes on `[✓] All verification checks passed on 5 shard(s)`.*
 
-```mermaid
-flowchart LR
-    OP["Operator supplies<br/>vault URI + secret name<br/><i>pointers, not secrets</i>"]
-    KV["Azure Key Vault<br/>sql-admin-password"]
-    MEM["Password resolved<br/>in memory only"]
-    SQL["SqlConnection<br/>to the catalog"]
+The portal is the outsider. The seeder could in principle fake every line above; it cannot fake rows sitting in tables when a reader it has never met queries them:
 
-    OP --> KV --> MEM --> SQL
+![Portal query editor on demo-db-shard-00 and demo-db-shard-04: row counts and MIN/MAX of customer_id, all inside each shard's band](/docs/videos/data-confirmation.gif)
 
-    classDef secret fill:#4a2030,stroke:#c95f7a,color:#fae8ee
-    class KV,MEM secret
-```
+[![Watch Data Confirmation](https://img.shields.io/badge/Watch-Data_Confirmation-0078D4?style=for-the-badge&logo=microsoftazure)](/docs/videos/data-confirmation.mp4)
 
-The bootstrap retrieves the SQL administrator password directly from Azure Key Vault using `DefaultAzureCredential`, which authenticates with the operator's current `az login` session. Terraform provisions the secret and grants the deploying identity permission to read it, so no SQL password is stored in the repository, configuration files, or environment variables.
+*Recorded against **`demo-db-shard-00` and `demo-db-shard-04`, not all five** — the console clip above covers every shard; this is the outsider double-checking the two ends of the keyspace. On shard-00 the counts come back `10000` transactions, `988` users, `500` bulk batches, and `MIN(customer_id)`/`MAX(customer_id)` read `1` and `399200` — inside its band `[1, 400,000)`. The same queries on shard-04 return the same counts (`993` users) but ids `1600000` and `1999200` — inside `[1,600,000, 2,000,000)`. Identical schema, identical shape, disjoint keyspaces: that displacement is data-dependent routing made visible.*
 
-```csharp
-var secretClient = new SecretClient(new Uri(keyVaultUrl), new DefaultAzureCredential());
-KeyVaultSecret secret = await secretClient.GetSecretAsync(secretName);
-```
+### A lesson this phase taught us
 
-This replaces an earlier approach that relied on a `SQL_PASSWORD` environment variable. The password now exists only in memory for the lifetime of the connection and is never printed or written to disk.
+One morning, every table came back empty — and the loader insisted its work was already done.
 
----
+**What failed:** the lab environment gets rebuilt, and a rebuild hands back brand-new, empty databases. The loader keeps a small notebook file on the laptop where it ticks off finished work. The notebook still said "all done," so the loader believed it and skipped every database. The verification step immediately caught the lie: *"you say it's done, but there's nothing here."*
 
-## Design decisions
+**Why:** the notebook lives on the laptop and the data lives in Azure. Rebuild the lab and the data disappears — but the notebook doesn't. Two records of the same fact, and only one of them got erased.
 
-| Decision | Choice | Why |
-|---|---|---|
-| Shard key | `customer_id` | ~90% of queries filter by customer, so most requests touch exactly one shard |
-| Map type | Range | Fixed shard set, no per-customer placement requirement — the catalog stays 5 rows wide |
-| Database tier | Basic (5 DTU / 2 GB) | Cost and RBAC constraint; every routing mechanism behaves identically at any tier |
-| Shard provisioning | Terraform `for_each`, not `count` | Removing one shard must not renumber and recreate the others |
-| Bootstrap credential | Key Vault at runtime | The client library forces SQL auth; env vars leak via shell history and `ps` |
-| Schema deployment | `sqlcmd` + Entra access token | Understands `GO` batches natively; no Key Vault or SQL password in the chain |
-
----
-
-## Validation
-
-| Check | Method | Result |
-|---|---|---|
-| 5 shards registered | .NET `GetShards()` round-trip through the catalog | `Total shards in map: 5` — [video](/docs/videos/dotnet-confirmation.mp4) |
-| Same claim, independent reader | Direct SQL against `__ShardManagement` in the portal | 1 shard map + 5 shard rows — [video](/docs/videos/Schema_Confirmation.mp4) |
-| 5 range mappings in place | `GetMappings()` read-back printed by the bootstrap | Each band resolves to its shard: `[1, 2M) -> demo-db-shard-00` … |
-| Identical schema on every shard | One DDL file applied by [`deploy_shard_schema.sh`](/terraform_flat/deploy_shard_schema.sh) | Per shard: 4 tables, 3 FKs, 7 indexes on `tbl_transactions`, 7 currency rows — [screenshot](/docs/images/sharding-confirmation.png) |
-| Idempotency | Re-run the bootstrap and the DDL | Every step reports "already exists"/skips — TryGet-then-Create + guarded DDL |
+**What changed:** the loader no longer trusts its notebook. Before skipping a database, it peeks inside and looks for the very first row it claims to have written. Row there — skip, as before. Row missing — it tears out the stale page and reloads that database from scratch, no human needed. The deeper lesson is the same one this whole project keeps repeating: never trust a claim you can check — and the verification step, the thing that refused to believe the notebook, is what turned a silent gap into a loud, fixable one.
 
 ---
 
 ## Production considerations
 
 - **Placement is band-level, not per-customer.** Relocating a single hot customer means `SplitMapping` on its band first — the granularity traded away by choosing Range over List.
-- **The keyspace has a ceiling.** Bands cover customer IDs 1–10M. IDs beyond 10M need a new band (and shard) registered *before* they are issued, or routing fails.
+- **The keyspace has a ceiling.** Bands cover customer IDs 1–2M. IDs beyond 2M need a new band (and shard) registered *before* they are issued, or routing fails.
 - **Sequential ID issuance skews growth.** New signups land in whichever band is currently filling, so the top shard grows fastest until a new band is added — monitor per-shard storage, not just DTU.
 - **Basic tier limits recovery and capacity.** PITR is capped at 7 days and each shard at 2 GB, so capacity planning here means watching storage.
 - **Resources are isolated per shard.** Each database owns its 5 DTUs. If shared utilization mattered more than isolation, the same shards could sit in an elastic pool drawing on one budget.
 - **Cross-shard operations need extra tooling.** Reads that span shards go through Elastic Query; rebalancing bands goes through the split-merge service.
-- **Known follow-up:** the five shard names are hardcoded in `Program.cs` even though Terraform exposes them as an output — changing `shard_count` would create databases the bootstrap never registers.
+- **Known follow-up:** the five shard names are hardcoded in the bootstrap's `Program.cs` even though Terraform exposes them as an output — changing `shard_count` would create databases the bootstrap never registers. (The Phase 4 seeder is immune: it reads its targets from the map at run time.)
+
