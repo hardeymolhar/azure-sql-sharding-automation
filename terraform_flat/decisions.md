@@ -14,6 +14,7 @@ read replicas, no application changes. It loses here on three points:
 Reverse any of these — read-heavy, no engineering capacity, or size alone as the
 problem — and Hyperscale wins.
 
+
 **Why this project exists.** Vertical scaling — buying more vCores — eventually stops working. A single Azure SQL database has one primary replica, and every write in the system funnels through it. When write throughput hits that ceiling, sharding adds capacity by adding databases, each with its own primary. This project keeps those databases under one logical SQL server because that is the simpler and common production starting point: one server-level management boundary, multiple database-level write primaries, and no extra cross-server routing complexity until the workload actually needs it.
 
 
