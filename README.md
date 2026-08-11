@@ -274,20 +274,20 @@ Here's how a single write finds its home — the routing catalog from Phase 3, c
 ```mermaid
 flowchart TD
 
-    APP["<b>1. The seeder wants to write</b><br/>rows for customer 1,234,567<br/><br/><i>it does not know — or say —<br/>which database that is</i>"]
+    APP["<b>1. The seeder wants to write rows</b> <br/> <b>for customer 1,234,567</b> <br/> <br/> <i>it does not know — or say —</i> <br/> <i>which database that is</i>"]
 
-    CRED["<b>2. OpenConnectionForKey(1234567, …)</b><br/>the connection string it hands over<br/>carries login credentials ONLY<br/><br/><i>no server name, no database name —<br/>two blanks only the map can fill</i>"]
+    CRED["<b>2. OpenConnectionForKey(1234567, …)</b> <br/> the connection string it hands over <br/> carries login credentials ONLY <br/> <br/> <i>no server name, no database name —</i> <br/> <i>two blanks only the map can fill</i>"]
 
     subgraph SMM["demo-db-smm — the routing catalog"]
         direction TB
-        M1["<b>3. ShardMappingsGlobal</b><br/>which band owns key 1,234,567?<br/><br/><i>answer: [1.2M, 1.6M) → that band's ShardId</i>"]
-        M2["<b>4. ShardsGlobal</b><br/>where does that shard live?<br/><br/><i>answer: this server, demo-db-shard-03</i>"]
+        M1["<b>3. ShardMappingsGlobal</b> <br/> which band owns key 1,234,567? <br/> <br/> <i>answer: [1.2M, 1.6M) → that band's ShardId</i>"]
+        M2["<b>4. ShardsGlobal</b> <br/> where does that shard live? <br/> <br/> <i>answer: this server, demo-db-shard-03</i>"]
         M1 --> M2
     end
 
-    INJ["<b>5. The map fills the blanks</b><br/>server + database injected into<br/>the connection — by the map, never the program"]
+    INJ["<b>5. The map fills the blanks</b> <br/> server + database injected into <br/> the connection — by the map, never the program"]
 
-    SH3["<b>6. demo-db-shard-03</b><br/>the write lands here —<br/>the only database the connection can reach"]
+    SH3["<b>6. demo-db-shard-03</b> <br/> the write lands here — <br/> the only database the connection can reach"]
 
     APP --> CRED --> M1
     M2 --> INJ --> SH3
@@ -317,44 +317,6 @@ dotnet run --project ./ShardSeeder/ShardSeeder.csproj
 ### Verifying it worked
 
 One claim — *every row landed on the shard the map assigns it* — checked twice, by two readers that share no code.
-
-```mermaid
-flowchart LR
-
-    W["<b>1. Seed</b><br/>every row written through<br/>OpenConnectionForKey<br/><br/><i>the claim: data lives where<br/>the map says it should</i>"]
-
-    SH["<b>the 5 shard databases</b><br/>tbl_users, tbl_bulk_transactions,<br/>tbl_transactions<br/><br/><i>the only things that actually<br/>know what landed</i>"]
-
-    subgraph SELF["Check 1 — the program checks itself"]
-        direction TB
-        R["<b>2. Re-read</b><br/>counts, band conformance,<br/>FK orphans, DDR spot-check<br/><br/><i>fresh queries, not an echo<br/>of what was just written</i>"]
-        C["<b>3. Report</b><br/>All verification checks<br/>passed on 5 shard(s)<br/><br/><i>evidence: the console clip below</i>"]
-        R --> C
-    end
-
-    subgraph OUTSIDE["Check 2 — an outsider checks the database"]
-        direction TB
-        Q["<b>4. Query directly</b><br/>portal query editor,<br/>COUNT + MIN/MAX(customer_id)<br/><br/><i>the program never runs</i>"]
-        V["<b>5. Confirm</b><br/>10,000 rows per shard,<br/>every id inside the shard's band<br/><br/><i>evidence: the portal clip below</i>"]
-        Q --> V
-    end
-
-    OUT["<b>Verified</b><br/>Two readers that share no code<br/>return the same answer<br/><br/><i>a bug in the seeder could fake<br/>Check 1, but never Check 2</i>"]
-
-    W --> SH
-    SH --> R
-    SH --> Q
-    C --> OUT
-    V --> OUT
-
-    classDef step fill:#1f3a5f,stroke:#4a90d9,color:#e8f0fa
-    classDef store fill:#2d4a2b,stroke:#5fa85a,color:#e8f5e8
-    classDef result fill:#3a2d4a,stroke:#9a6fc9,color:#f0e8fa
-
-    class W,R,C,Q,V step
-    class SH store
-    class OUT result
-```
 
 The seeder audits itself after loading ([`Verification.cs`](/terraform_flat/ShardSeeder/Verification.cs)): row counts, band conformance — an exact count of rows falling *outside* the bands the map assigns that shard, which must be 0 — foreign-key orphans, the deliberate distribution mix, and a DDR spot-check that asks the map cold for three sampled keys and asserts that `DB_NAME()` on the routed connection matches the database the load targeted.
 
