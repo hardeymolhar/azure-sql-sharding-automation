@@ -15,6 +15,9 @@ inventory.ini
 bin/
 obj/
 
+# ShardSeeder resume state — machine-local progress, not source.
+.shardseeder-checkpoint.json
+
 # Raw screen-recording masters — only trimmed, frame-reviewed derivatives
 # (docs/videos/*.mp4, *.gif) are committed. See the monorepo history for why:
 # one master ends with a credential on screen.

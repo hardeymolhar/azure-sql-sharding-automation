@@ -5,7 +5,7 @@ set -euo pipefail
 # terraform_flat — Phase 1 shard bootstrap
 # -----------------------------------------------------------------------------
 # Creates the Shard Map Manager catalog inside the SMM database and registers the
-# five shard databases with it, by running the RangeShardingDemo .NET program.
+# five shard databases with it, by running the ShardingDemo .NET program.
 #
 # WHAT CHANGED AND WHY
 #
@@ -13,9 +13,9 @@ set -euo pipefail
 # then ran nothing. Two problems with that block:
 #
 #   1. It required the operator to `export SQL_PASSWORD=...` by hand, because
-#      RangeShardingDemo read the password from the environment. That puts the SQL
+#      ShardingDemo read the password from the environment. That puts the SQL
 #      admin password in shell history, in the environment of every child
-#      process, and in `ps -e` output. RangeShardingDemo now reads it from Key Vault
+#      process, and in `ps -e` output. ShardingDemo now reads it from Key Vault
 #      (secret `sql-admin-password`, created by security.tf:131-137) using the
 #      operator's own Azure identity, so SQL_PASSWORD no longer exists anywhere.
 #
@@ -33,7 +33,7 @@ set -euo pipefail
 #   * your current public IP is in the vault's ip_rules — security.tf:49-53 sets
 #     default_action = "Deny" with the IP captured at apply time
 #
-# Safe to re-run: every step in RangeShardingDemo is TryGet-then-Create.
+# Safe to re-run: every step in ShardingDemo is TryGet-then-Create.
 #
 #   ./db_sharding.sh
 # =============================================================================
@@ -63,7 +63,7 @@ KEY_VAULT_URL="$(terraform output -raw key_vault_uri)"
 export KEY_VAULT_URL
 
 # Name of the Key Vault secret holding the SQL admin password. Must match
-# azurerm_key_vault_secret.sql_admin_password.name (security.tf:132). RangeShardingDemo
+# azurerm_key_vault_secret.sql_admin_password.name (security.tf:132). ShardingDemo
 # defaults to this same value, so it is passed explicitly only to keep the two
 # sides visibly in agreement.
 export SQL_PASSWORD_SECRET_NAME='sql-admin-password'
@@ -89,4 +89,27 @@ echo "  vault:    $KEY_VAULT_URL"
 echo "  secret:   $SQL_PASSWORD_SECRET_NAME (fetched by the app, never exported)"
 echo
 
-dotnet run --project ./RangeShardingDemo/RangeShardingDemo.csproj
+# dotnet run --project ./RangeShardingDemo/RangeShardingDemo.csproj
+
+# -----------------------------------------------------------------------------
+# Phase 3: seed the shards
+# -----------------------------------------------------------------------------
+# ShardSeeder reads the same five environment variables exported above and the
+# same Key Vault secret; nothing new is exported. With no arguments it seeds
+# ~10,000 transaction rows per shard (plus users and bulk-batch parents),
+# routing every row through the CustomerShardMap range mappings, then verifies
+# counts, band conformance, FK integrity, and map routing. Safe to re-run: a
+# checkpoint file (.shardseeder-checkpoint.json, written next to this script)
+# makes interrupted runs resume and completed runs a no-op. A checkpoint that
+# outlives the databases (lab rebuild) is detected against the data and
+# discarded automatically — the affected shards simply reseed. Direct invocations:
+#   dotnet run --project ./ShardSeeder/ShardSeeder.csproj -- seed --rows 50000
+#   dotnet run --project ./ShardSeeder/ShardSeeder.csproj -- calibrate
+
+echo
+echo -e "\033[33mSeeding shard data...\033[0m"
+echo "  volume:   ~10,000 transaction rows per shard (default)"
+echo "  resume:   .shardseeder-checkpoint.json"
+echo
+
+dotnet run --project ./ShardSeeder/ShardSeeder.csproj

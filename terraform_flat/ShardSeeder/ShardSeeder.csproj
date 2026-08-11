@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <!--
+      This machine (and CI boxes like it) may carry only a newer runtime — at the
+      time of writing, only .NET 10 is installed. LatestMajor lets the net8.0
+      build run there while staying runnable on any plain net8 host.
+    -->
+    <RollForward>LatestMajor</RollForward>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Azure.SqlDatabase.ElasticScale.Client" Version="2.4.2" />
+
+    <!--
+      Explicit because ShardSeeder uses SqlBulkCopy/SqlConnection directly.
+      5.2.1 is the exact version ElasticScale 2.4.2 resolves transitively (see
+      RangeShardingDemo's lock graph); do not float to 6.x — different Encrypt
+      defaults and an untested pairing with the elastic client.
+    -->
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.1" />
+
+    <PackageReference Include="System.Configuration.ConfigurationManager" Version="8.0.1" />
+
+    <!--
+      VERSION PAIRING IS NOT FREE HERE (same constraint as RangeShardingDemo.csproj):
+      Azure.Security.KeyVault.Secrets 4.11.0 floors Azure.Core at 1.54.0, which
+      defines DefaultAzureCredential and AuthenticationFailedException itself.
+      Azure.Identity 1.13.2 predates that move and redefines the same types, so
+      the pair fails to compile with CS0433 "exists in both". Azure.Identity
+      1.21.0 type-forwards those names to Azure.Core instead. Do not "restore
+      consistency" by dropping this to 1.13.2 without also pinning Azure.Core
+      below 1.54.0.
+    -->
+    <PackageReference Include="Azure.Identity" Version="1.21.0" />
+    <PackageReference Include="Azure.Security.KeyVault.Secrets" Version="4.11.0" />
+  </ItemGroup>
+
+</Project>
