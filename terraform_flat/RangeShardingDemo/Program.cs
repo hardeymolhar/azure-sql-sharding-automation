@@ -113,14 +113,14 @@ class Program
 
             // Step 6: Define shard locations (5 databases), each owning a contiguous
             // band of customer IDs. Range<int> is low-inclusive, high-exclusive:
-            // [1, 2M) on shard 0, [2M, 4M) on shard 1, ... [8M, 10M) on shard 4.
+            // [1, 400k) on shard 0, [400k, 800k) on shard 1, ... [1.6M, 2M) on shard 4.
             var shardLocations = new List<(string DatabaseName, int ShardNumber, int RangeLow, int RangeHigh)>
             {
-                ("demo-db-shard-00", 0, 1,         2_000_000),
-                ("demo-db-shard-01", 1, 2_000_000, 4_000_000),
-                ("demo-db-shard-02", 2, 4_000_000, 6_000_000),
-                ("demo-db-shard-03", 3, 6_000_000, 8_000_000),
-                ("demo-db-shard-04", 4, 8_000_000, 10_000_000)
+                ("demo-db-shard-00", 0, 1,         400_000),
+                ("demo-db-shard-01", 1, 400_000,   800_000),
+                ("demo-db-shard-02", 2, 800_000,   1_200_000),
+                ("demo-db-shard-03", 3, 1_200_000, 1_600_000),
+                ("demo-db-shard-04", 4, 1_600_000, 2_000_000)
             };
 
             // Step 7: Register each shard
