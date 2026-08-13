@@ -24,5 +24,12 @@ obj/
 docs/videos/*.mov
 docs/images/*.mov
 
+# Microsoft WideWorldImporters sample databases, staged locally for the
+# bootstrap blob upload (bootstrap/storage.tf). ~255 MB, and
+# WideWorldImporters-Full.bak alone is 121 MB — over GitHub's 100 MB per-file
+# hard limit, so committing these blocks the push outright. Freely
+# re-downloadable from Microsoft; never version them.
+docs/db_files/
+
 # macOS Finder metadata.
 .DS_Store
