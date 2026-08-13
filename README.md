@@ -196,7 +196,7 @@ The portal confirms what actually landed:
 
 ![Azure portal: the deployed tables, columns and indexes on demo-db-shard-00](/docs/videos/sharding.gif)
 
-[![Watch Shard Schema](https://img.shields.io/badge/Watch-Shard_Schema-0078D4?style=for-the-badge&logo=microsoftazure)](/docs/videos/sharding.mp4)
+[![Download Shard Schema MP4](https://img.shields.io/badge/Download_MP4-Shard_Schema-0078D4?style=for-the-badge&logo=microsoftazure)](/docs/videos/sharding.mp4?raw=1)
 
 *Recorded against **`demo-db-shard-00` alone, not all five** — the loop is what the screenshot above proves; this is a closer look at one of its results, kept to a single database for brevity. The tree holds the four tables the script creates — `tbl_bulk_transactions`, `tbl_currencies`, `tbl_transactions`, `tbl_users` — and `tbl_transactions` carries all seven of its indexes: `PK_tbl_transactions` clustered, five `IX_transactions_*`, and the filtered `UX_transactions_reference`. Worth noticing that `customer_id` leads both `tbl_transactions` and `tbl_users`. The shard key is the first column of every table and every index, which is what keeps a customer-filtered query inside one shard instead of fanning out across all five.*
 
@@ -255,13 +255,13 @@ The bootstrap — [`terraform_flat/RangeShardingDemo/`](/terraform_flat/RangeSha
 
 ![The bootstrap creating the catalog, registering all five shards with their range mappings, and validating the result](/docs/videos/dotnet-confirmation.gif)
 
-[![Watch DotNet Confirmation](https://img.shields.io/badge/Watch-DotNet_Confirmation-512BD4?style=for-the-badge&logo=dotnet)](/docs/videos/dotnet-confirmation.mp4)
+[![Download DotNet Confirmation MP4](https://img.shields.io/badge/Download_MP4-DotNet_Confirmation-512BD4?style=for-the-badge&logo=dotnet)](/docs/videos/dotnet-confirmation.mp4?raw=1)
 
 To independently verify the bootstrap results, the `__ShardManagement` database is queried in Azure SQL. The catalog confirms that the shard map was created successfully and that all five shard registrations persisted as expected.
 
 ![Querying the __ShardManagement catalog in demo-db-smm: CustomerShardMap, its five registered shards, and the five range mappings](/docs/videos/schema-confirmation.gif)
 
-[![Watch Schema Confirmation](https://img.shields.io/badge/Watch-Schema_Confirmation-0078D4?style=for-the-badge&logo=microsoftazure)](/docs/videos/Schema_Confirmation.mp4)
+[![Download Schema Confirmation MP4](https://img.shields.io/badge/Download_MP4-Schema_Confirmation-0078D4?style=for-the-badge&logo=microsoftazure)](/docs/videos/Schema_Confirmation.mp4?raw=1)
 
 ---
 
@@ -322,7 +322,7 @@ The seeder audits itself after loading ([`Verification.cs`](/terraform_flat/Shar
 
 ![ShardSeeder verify re-reading all five shards: row counts, band conformance, FK integrity, and the DDR spot-check](/docs/videos/seeder-confirmation.gif)
 
-[![Watch Seeder Confirmation](https://img.shields.io/badge/Watch-Seeder_Confirmation-512BD4?style=for-the-badge&logo=dotnet)](/docs/videos/seeder-confirmation.mp4)
+[![Download Seeder Confirmation MP4](https://img.shields.io/badge/Download_MP4-Seeder_Confirmation-512BD4?style=for-the-badge&logo=dotnet)](/docs/videos/seeder-confirmation.mp4?raw=1)
 
 *`dotnet run --project ./ShardSeeder/ShardSeeder.csproj -- verify`, re-run after the load. It authenticates the way every phase does — `Credential retrieved from Key Vault (never written to the environment)` — attaches to `CustomerShardMap`, and walks all five shards. Each reports the same shape: `currencies: 7 (expected 7 from the DDL seed)`, `transactions: 10,000 (expected 10,000)`, `band conformance (transactions): 0 rows outside own bands`, both `FK integrity` lines at `0 orphaned rows`, and three `DDR: customer … →` lines — on `demo-db-shard-00` the sampled keys `1`, `200,000`, and `399,200` all route back to the database the load targeted. The run closes on `[✓] All verification checks passed on 5 shard(s)`.*
 
@@ -330,7 +330,7 @@ The portal is the outsider. The seeder could in principle fake every line above;
 
 ![Portal query editor on demo-db-shard-00 and demo-db-shard-04: row counts and MIN/MAX of customer_id, all inside each shard's band](/docs/videos/data-confirmation.gif)
 
-[![Watch Data Confirmation](https://img.shields.io/badge/Watch-Data_Confirmation-0078D4?style=for-the-badge&logo=microsoftazure)](/docs/videos/data-confirmation.mp4)
+[![Download Data Confirmation MP4](https://img.shields.io/badge/Download_MP4-Data_Confirmation-0078D4?style=for-the-badge&logo=microsoftazure)](/docs/videos/data-confirmation.mp4?raw=1)
 
 *Recorded against **`demo-db-shard-00` and `demo-db-shard-04`, not all five** — the console clip above covers every shard; this is the outsider double-checking the two ends of the keyspace. On shard-00 the counts come back `10000` transactions, `988` users, `500` bulk batches, and `MIN(customer_id)`/`MAX(customer_id)` read `1` and `399200` — inside its band `[1, 400,000)`. The same queries on shard-04 return the same counts (`993` users) but ids `1600000` and `1999200` — inside `[1,600,000, 2,000,000)`. Identical schema, identical shape, disjoint keyspaces: that displacement is data-dependent routing made visible.*
 
@@ -371,7 +371,7 @@ The insider first. [`db_sharding.sh`](/terraform_flat/db_sharding.sh) drives the
 
 ![db_sharding.sh bootstrapping the Shard Map Manager, then ShardSeeder reporting counts, band conformance, FK integrity and DDR routing for each shard](/docs/videos/dotnet-seed-confirmation.gif)
 
-[![Watch DotNet Seed Confirmation](https://img.shields.io/badge/Watch-DotNet_Seed_Confirmation-512BD4?style=for-the-badge&logo=dotnet)](/docs/videos/dotnet-seed-confirmation.mp4)
+[![Download DotNet Seed Confirmation MP4](https://img.shields.io/badge/Download_MP4-DotNet_Seed_Confirmation-512BD4?style=for-the-badge&logo=dotnet)](/docs/videos/dotnet-seed-confirmation.mp4?raw=1)
 [![View the seeder source](https://img.shields.io/badge/View_Source-ShardSeeder-24292E?style=for-the-badge&logo=github)](/terraform_flat/ShardSeeder/Program.cs)
 
 *`./db_sharding.sh`, run from `terraform_flat`. It opens on Phase 1 — `Credential retrieved from Key Vault (never written to the environment)`, `Shard map 'CustomerShardMap' created`, then shards 0 through 4 each reporting `(created)` — and hands straight over to the seeder, whose per-shard audit fills the rest of the clip. Every shard reports the same shape against its own band: `demo-db-shard-02 — bands [800,000, 1,200,000)` returns `transactions: 10,000 (expected 10,000)`, `users: 992`, `bulk batches: 500`, and the line that carries the phase — `band conformance (transactions): 0 rows outside own bands (ids 800,000–1,199,200)`. The observed id range is quoted inline, inside the band, on every shard. Both `FK integrity` lines read `0 orphaned rows`, and three `DDR:` lines re-ask the map cold for sampled keys — `customer 800,000 → demo-db-shard-02`, `1,000,000 → demo-db-shard-02`, `1,199,200 → demo-db-shard-02`. The seeder is the code under test here, which is exactly why its verdict is not the last word: the source it runs is one click away above.*
@@ -380,7 +380,7 @@ Every number in that clip came from the program that wrote the rows. This one di
 
 ![Azure portal query editor running the Phase 5 bounds query against demo-db-shard-00 and demo-db-shard-01](/docs/videos/range-map-confirmation.gif)
 
-[![Watch Range Map Confirmation](https://img.shields.io/badge/Watch-Range_Map_Confirmation-0078D4?style=for-the-badge&logo=microsoftazure)](/docs/videos/range-map-confirmation.mp4)
+[![Download Range Map Confirmation MP4](https://img.shields.io/badge/Download_MP4-Range_Map_Confirmation-0078D4?style=for-the-badge&logo=microsoftazure)](/docs/videos/range-map-confirmation.mp4?raw=1)
 
 *The query above, run from the portal query editor with the seeder stopped — the same four aggregates under fuller aliases (`Minimum_Customer_ID`, `Maximum_Customer_ID`, `Unique_Customers`, `Total_Rows`). Recorded against **`demo-db-shard-00` and `demo-db-shard-01`, not all five** — the console clip covers every shard; this is the outsider checking the first two bands by hand. `demo-db-shard-00` comes back `1` and `399200` across `500` customers and `10000` rows — inside its band `[1, 400,000)`. `demo-db-shard-01` comes back `400000` and `799200`, same `500` customers, same `10000` rows — inside `[400,000, 800,000)`. Two adjacent bands and no overlap at the seam: shard-00 stops at 399,200, shard-01 starts at 400,000. Nothing in the databases knows about that boundary — it exists only in the catalog, and the data honours it anyway. That is the whole claim of this phase, checked by a reader that shares no code with the writer.*
 
