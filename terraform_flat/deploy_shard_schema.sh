@@ -160,4 +160,27 @@ if [ "${#FAILED_SHARDS[@]}" -gt 0 ]; then
 fi
 
 echo -e "\033[36m[7/7] Verifying deployment result...\033[0m"
-echo -e "\033[32mSchema deployed to every shard.\033[0m"
+
+# Query Store read-back: the deploy above *asked* for READ_WRITE; this asks
+# each shard what it actually got. sys.database_query_store_options reports
+# the live state, so a shard where the ALTER silently didn't stick (or was
+# forced read-only) fails the run here instead of being discovered later.
+QS_FAILED=()
+while IFS= read -r db; do
+  QS_STATE="$("$SQLCMD_BIN" -S "$SQL_SERVER" -d "$db" -N -C -G -P "$ACCESS_TOKEN_FILE" -b -h -1 -W \
+    -Q "SET NOCOUNT ON; SELECT actual_state_desc + ' ' + CAST(max_storage_size_mb AS varchar(10)) FROM sys.database_query_store_options;")" \
+    || QS_STATE="(query failed)"
+  if [[ "$QS_STATE" == READ_WRITE* ]]; then
+    echo -e "\033[32m    $db: Query Store ${QS_STATE% *}, max ${QS_STATE#* } MB\033[0m"
+  else
+    echo -e "\033[31m    $db: Query Store state '$QS_STATE' (expected READ_WRITE)\033[0m" >&2
+    QS_FAILED+=("$db")
+  fi
+done < <(jq -r 'sort[]' <<<"$SHARD_DB_JSON")
+
+if [ "${#QS_FAILED[@]}" -gt 0 ]; then
+  echo -e "\033[31mQuery Store verification failed on: ${QS_FAILED[*]}\033[0m" >&2
+  exit 1
+fi
+
+echo -e "\033[32mSchema deployed to every shard; Query Store READ_WRITE on every shard.\033[0m"

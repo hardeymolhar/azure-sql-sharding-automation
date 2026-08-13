@@ -44,14 +44,14 @@ resource "azurerm_storage_container" "containers" {
 
 
 resource "azurerm_storage_blob" "scripts" {
-  for_each = fileset("${path.module}/../../scripts", "*")
+  for_each = fileset("${path.module}/../../docs/db_files", "*")
 
   name                   = each.value
   storage_account_name   = azurerm_storage_account.bootstrap.name
-  storage_container_name = azurerm_storage_container.containers["lab-resources"].name
+  storage_container_name = azurerm_storage_container.containers["backups"].name
   type                   = "Block"
 
-  source = "${path.module}/../../scripts/${each.value}"
+  source = "${path.module}/../../docs/db_files/${each.value}"
 }
 
 # -----------------------------------------------------------------------------

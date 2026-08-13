@@ -36,65 +36,65 @@ if [ "${1:-}" = "--force" ]; then
   FORCE=1
 fi
 
-# # -----------------------------------------------------------------------------
-# # Guard: local state is the only record of what is deployed in Azure.
-# # -----------------------------------------------------------------------------
-# if [ -f terraform.tfstate ] && [ "$FORCE" -eq 0 ]; then
-#   echo -e "\033[33mterraform.tfstate exists in $CLEAN_DIR\033[0m"
-#   echo "Deleting it orphans any live Azure resources -- 'terraform destroy' will no longer be possible."
-#   read -r -p "Continue? [y/N] " reply || reply=""
-#   case "$reply" in
-#   [Yy]) ;;
-#   *)
-#     echo "Aborted."
-#     exit 1
-#     ;;
-#   esac
-# fi
+# -----------------------------------------------------------------------------
+# Guard: local state is the only record of what is deployed in Azure.
+# -----------------------------------------------------------------------------
+if [ -f terraform.tfstate ] && [ "$FORCE" -eq 0 ]; then
+  echo -e "\033[33mterraform.tfstate exists in $CLEAN_DIR\033[0m"
+  echo "Deleting it orphans any live Azure resources -- 'terraform destroy' will no longer be possible."
+  read -r -p "Continue? [y/N] " reply || reply=""
+  case "$reply" in
+  [Yy]) ;;
+  *)
+    echo "Aborted."
+    exit 1
+    ;;
+  esac
+fi
 
 
-# # Restore backend.tf to its default local-backend configuration so the next
-# # bootstrap starts from a clean state.
-# if [ -f backend.tf ]; then
-#   cat > backend.tf <<'EOF'
+# Restore backend.tf to its default local-backend configuration so the next
+# bootstrap starts from a clean state.
+if [ -f backend.tf ]; then
+  cat > backend.tf <<'EOF'
 
-# EOF
-#   echo "  backend.tf: restored default backend configuration"
-# fi
-
-
-# echo -e "\033[33mResetting Terraform variables...\033[0m"
-
-# # init.sh appends resource_group_name with `>>`. Delete every copy (not just
-# # one) so repeated init.sh runs still leave exactly one line behind. The `^`
-# # anchor spares the commented discussion of the variable higher up the file.
-# if [ -f terraform.tfvars ]; then
-#   sed -i '' '/^resource_group_name[[:space:]]*=/d' terraform.tfvars
-#   echo "  terraform.tfvars: removed appended resource_group_name"
-# fi
+EOF
+  echo "  backend.tf: restored default backend configuration"
+fi
 
 
-# echo -e "\033[33mRemoving Terraform state, plan and lock artifacts...\033[0m"
+echo -e "\033[33mResetting Terraform variables...\033[0m"
 
-# for artifact in terraform.tfstate terraform.tfstate.backup tfplan .terraform.lock.hcl; do
-#   if [ -e "$artifact" ]; then
-#     rm -f "$artifact"
-#     echo "  removed $artifact"
-#   fi
-# done
+# init.sh appends resource_group_name with `>>`. Delete every copy (not just
+# one) so repeated init.sh runs still leave exactly one line behind. The `^`
+# anchor spares the commented discussion of the variable higher up the file.
+if [ -f terraform.tfvars ]; then
+  sed -i '' '/^resource_group_name[[:space:]]*=/d' terraform.tfvars
+  echo "  terraform.tfvars: removed appended resource_group_name"
+fi
 
-# if [ -d .terraform ]; then
-#   rm -rf .terraform
-#   echo "  removed .terraform/"
-# fi
 
-# # backend.tf is fully commented out again, so this configures the LOCAL backend:
-# # no Azure auth needed (survives an expired az login), no state and no prior
-# # backend record on disk, therefore no migration prompt.
-# # echo -e "\033[33mRe-initializing Terraform (local backend)...\033[0m"
-# # terraform init
+echo -e "\033[33mRemoving Terraform state, plan and lock artifacts...\033[0m"
 
-# echo -e "\033[32mCleanup complete. Next: ./init.sh\033[0m"
+for artifact in terraform.tfstate terraform.tfstate.backup tfplan .terraform.lock.hcl; do
+  if [ -e "$artifact" ]; then
+    rm -f "$artifact"
+    echo "  removed $artifact"
+  fi
+done
+
+if [ -d .terraform ]; then
+  rm -rf .terraform
+  echo "  removed .terraform/"
+fi
+
+# backend.tf is fully commented out again, so this configures the LOCAL backend:
+# no Azure auth needed (survives an expired az login), no state and no prior
+# backend record on disk, therefore no migration prompt.
+# echo -e "\033[33mRe-initializing Terraform (local backend)...\033[0m"
+# terraform init
+
+echo -e "\033[32mCleanup complete. Next: ./init.sh\033[0m"
 
 
 
@@ -102,16 +102,16 @@ source env.conf
 
 
 
-# echo -e "\e[33mUpdating Terraform variables...\e[0m"
+echo -e "\e[33mUpdating Terraform variables...\e[0m"
 
 
 
-# cat <<EOF >> terraform.tfvars
-# resource_group_name = "$primary_rg"
-# EOF
+cat <<EOF >> terraform.tfvars
+resource_group_name = "$primary_rg"
+EOF
 
-# echo -e "\e[33mInitializing Terraform deployment...\e[0m"
-# terraform init
+echo -e "\e[33mInitializing Terraform deployment...\e[0m"
+terraform init
 
 
 echo -e "\e[33mPlanning Terraform deployment...\e[0m"
@@ -120,22 +120,22 @@ terraform plan -out=tfplan -var-file=terraform.tfvars --parallelism=3 -var="reso
 echo -e "\e[33mApplying Terraform configuration to set up backend storage...\e[0m"
 terraform apply tfplan
 
-# STORAGE_ACCOUNT=$(az storage account list \
-#   --resource-group "$primary_rg" \
-#   --query "[0].name" \
-#   -o tsv)
+STORAGE_ACCOUNT=$(az storage account list \
+  --resource-group "$primary_rg" \
+  --query "[?starts_with(name,'dp300')].name | [0]" \
+  -o tsv)
 
-# cat <<EOF > backend.tf
-# terraform {
-#   backend "azurerm" {
+cat <<EOF > backend.tf
+terraform {
+  backend "azurerm" {
 
-#     resource_group_name  = "$primary_rg"
-#     storage_account_name = "$STORAGE_ACCOUNT"
-#     container_name       = "terraform-state-files"
-#     key                  = "flat_directory.tfstate"
-#   }
-# }
-# EOF
+    resource_group_name  = "$primary_rg"
+    storage_account_name = "$STORAGE_ACCOUNT"
+    container_name       = "terraform-state-files"
+    key                  = "flat_directory.tfstate"
+  }
+}
+EOF
 
 
 echo -e "\e[33mInitializing Terraform with the new backend...\e[0m"

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+source env.conf
+
 # =============================================================================
 # terraform_flat — Phase 1 shard bootstrap
 # -----------------------------------------------------------------------------
@@ -89,7 +91,7 @@ echo "  vault:    $KEY_VAULT_URL"
 echo "  secret:   $SQL_PASSWORD_SECRET_NAME (fetched by the app, never exported)"
 echo
 
-# dotnet run --project ./RangeShardingDemo/RangeShardingDemo.csproj
+dotnet run --project ./RangeShardingDemo/RangeShardingDemo.csproj
 
 # -----------------------------------------------------------------------------
 # Phase 3: seed the shards

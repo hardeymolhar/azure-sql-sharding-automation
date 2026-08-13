@@ -246,3 +246,22 @@ WHEN NOT MATCHED THEN
     INSERT (currency_code, currency_name, minor_units)
     VALUES (s.currency_code, s.currency_name, s.minor_units);
 GO
+
+-- ---------------------------------------------------------------------------
+-- Query Store — per-shard workload telemetry.
+-- ALTER DATABASE CURRENT spares this file from knowing which shard it is
+-- running on. Re-running merely reapplies the same settings, so the file
+-- stays safe to re-run. MAX_STORAGE_SIZE_MB is 100 (the Azure default),
+-- NOT larger: Query Store storage counts against the shard's 2 GB Basic
+-- cap — the same budget ShardSeeder's calibrate command plans against.
+-- ---------------------------------------------------------------------------
+ALTER DATABASE CURRENT
+SET QUERY_STORE (
+    OPERATION_MODE = READ_WRITE,
+    CLEANUP_POLICY = (STALE_QUERY_THRESHOLD_DAYS = 30),
+    DATA_FLUSH_INTERVAL_SECONDS = 900,
+    INTERVAL_LENGTH_MINUTES = 60,
+    MAX_STORAGE_SIZE_MB = 100,
+    QUERY_CAPTURE_MODE = AUTO
+);
+GO

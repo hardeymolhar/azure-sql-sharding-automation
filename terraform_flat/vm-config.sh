@@ -66,6 +66,7 @@ echo "Updating Ansible inventory..."
 
 cat > "$INVENTORY_FILE" <<EOT
 [rhel_vm]
+$LIN_VM_NAME ansible_host=$LIN_VM_IP
 
 [rhel_vm:vars]
 ansible_user=sqladmin
