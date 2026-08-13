@@ -344,6 +344,46 @@ One morning, every table came back empty — and the loader insisted its work wa
 
 **What changed:** the loader no longer trusts its notebook. Before skipping a database, it peeks inside and looks for the very first row it claims to have written. Row there — skip, as before. Row missing — it tears out the stale page and reloads that database from scratch, no human needed. The deeper lesson is the same one this whole project keeps repeating: never trust a claim you can check — and the verification step, the thing that refused to believe the notebook, is what turned a silent gap into a loud, fixable one.
 
+
+## Phase 5 — Verify routing and placement
+
+The claim to prove: every row landed on the shard its band designates.
+
+The reason it needs its own phase is that a routing bug doesn't throw. A seeder with inverted logic writes to the wrong shard, reads back from that same wrong shard, and reports success — perfectly self-consistent and completely wrong. Row counts can't detect it.
+
+So Phase 5 is the outside reader. Query each shard directly, with the seeder not running:
+
+```sql
+SELECT MIN(customer_id) AS lo,
+       MAX(customer_id) AS hi,
+       COUNT(DISTINCT customer_id) AS customers,
+       COUNT(*) AS rows
+FROM dbo.tbl_transactions;
+```
+
+Then compare each shard's observed bounds against the band the catalog assigns it. Shard-02 owns [800k, 1.2M) — if its observed range fits inside that, no row escaped the map. A customer_id outside its shard's band is an orphan: data that physically exists but that the application will never look for again.
+
+### Verifying it worked
+
+Two readers again — but here the asymmetry between them *is* the point. The first is the seeder reporting on its own work. The second never runs the seeder's code at all.
+
+The insider first. [`db_sharding.sh`](/terraform_flat/db_sharding.sh) drives the whole chain and closes on the line that seeds the shards — `dotnet run --project ./ShardSeeder/ShardSeeder.csproj` — visible in the editor above the terminal as it runs:
+
+![db_sharding.sh bootstrapping the Shard Map Manager, then ShardSeeder reporting counts, band conformance, FK integrity and DDR routing for each shard](/docs/videos/dotnet-seed-confirmation.gif)
+
+[![Watch DotNet Seed Confirmation](https://img.shields.io/badge/Watch-DotNet_Seed_Confirmation-512BD4?style=for-the-badge&logo=dotnet)](/docs/videos/dotnet-seed-confirmation.mp4)
+[![View the seeder source](https://img.shields.io/badge/View_Source-ShardSeeder-24292E?style=for-the-badge&logo=github)](/terraform_flat/ShardSeeder/Program.cs)
+
+*`./db_sharding.sh`, run from `terraform_flat`. It opens on Phase 1 — `Credential retrieved from Key Vault (never written to the environment)`, `Shard map 'CustomerShardMap' created`, then shards 0 through 4 each reporting `(created)` — and hands straight over to the seeder, whose per-shard audit fills the rest of the clip. Every shard reports the same shape against its own band: `demo-db-shard-02 — bands [800,000, 1,200,000)` returns `transactions: 10,000 (expected 10,000)`, `users: 992`, `bulk batches: 500`, and the line that carries the phase — `band conformance (transactions): 0 rows outside own bands (ids 800,000–1,199,200)`. The observed id range is quoted inline, inside the band, on every shard. Both `FK integrity` lines read `0 orphaned rows`, and three `DDR:` lines re-ask the map cold for sampled keys — `customer 800,000 → demo-db-shard-02`, `1,000,000 → demo-db-shard-02`, `1,199,200 → demo-db-shard-02`. The seeder is the code under test here, which is exactly why its verdict is not the last word: the source it runs is one click away above.*
+
+Every number in that clip came from the program that wrote the rows. This one didn't:
+
+![Azure portal query editor running the Phase 5 bounds query against demo-db-shard-00 and demo-db-shard-01](/docs/videos/range-map-confirmation.gif)
+
+[![Watch Range Map Confirmation](https://img.shields.io/badge/Watch-Range_Map_Confirmation-0078D4?style=for-the-badge&logo=microsoftazure)](/docs/videos/range-map-confirmation.mp4)
+
+*The query above, run from the portal query editor with the seeder stopped — the same four aggregates under fuller aliases (`Minimum_Customer_ID`, `Maximum_Customer_ID`, `Unique_Customers`, `Total_Rows`). Recorded against **`demo-db-shard-00` and `demo-db-shard-01`, not all five** — the console clip covers every shard; this is the outsider checking the first two bands by hand. `demo-db-shard-00` comes back `1` and `399200` across `500` customers and `10000` rows — inside its band `[1, 400,000)`. `demo-db-shard-01` comes back `400000` and `799200`, same `500` customers, same `10000` rows — inside `[400,000, 800,000)`. Two adjacent bands and no overlap at the seam: shard-00 stops at 399,200, shard-01 starts at 400,000. Nothing in the databases knows about that boundary — it exists only in the catalog, and the data honours it anyway. That is the whole claim of this phase, checked by a reader that shares no code with the writer.*
+
 ---
 
 ## Production considerations
