@@ -91,3 +91,73 @@ output "lab_blob_sas_url" {
   value       = try("${azurerm_storage_blob.lab_archive[0].url}${data.azurerm_storage_account_blob_container_sas.lab_archive.sas}", "")
   sensitive   = true
 }
+
+# -----------------------------------------------------------------------------
+# Database backups
+# -----------------------------------------------------------------------------
+
+output "backups_container_sas_token" {
+  description = <<-EOT
+    Read+list SAS token for the `backups` container, used as the SECRET of the
+    SQL Server credential that restore_databases.sh creates on both Windows nodes.
+
+    This is a bare TOKEN, not a URL, and unlike lab_blob_sas_url it is NOT joined
+    to a blob: a SQL Server SAS credential is scoped to the container, and its
+    NAME must equal the container URL exactly. The consumer builds that URL itself.
+
+    The token arrives with a leading `?`. Consumers must strip it -- SQL Server
+    fails a `?`-prefixed secret with "Operating system error 50 (The request is
+    not supported.)", which reads like a network fault rather than a bad secret.
+  EOT
+  value       = data.azurerm_storage_account_blob_container_sas.backups.sas
+  sensitive   = true
+}
+
+# -----------------------------------------------------------------------------
+# Database data and log containers
+# -----------------------------------------------------------------------------
+# Same contract as backups_container_sas_token above: a bare TOKEN, not a URL,
+# still carrying its leading `?`. Each is the SECRET of a SQL Server credential
+# whose NAME is that container's URL -- one credential per container, because the
+# engine matches credential name to URL by exact string.
+#
+# create_blob_credentials.sh is the consumer. It creates all three credentials on
+# both Windows nodes and restores nothing.
+
+output "data_container_sas_token" {
+  description = <<-EOT
+    rwdl SAS token for the `data` container (SQL Server .mdf files), used as the
+    SECRET of the SQL Server credential create_blob_credentials.sh creates on both
+    Windows nodes.
+
+    This is a bare TOKEN, not a URL, and unlike lab_blob_sas_url it is NOT joined
+    to a blob: a SQL Server SAS credential is scoped to the container, and its
+    NAME must equal the container URL exactly. The consumer builds that URL itself.
+
+    The token arrives with a leading `?`. Consumers must strip it -- SQL Server
+    fails a `?`-prefixed secret with "Operating system error 50 (The request is
+    not supported.)", which reads like a network fault rather than a bad secret.
+  EOT
+  value       = data.azurerm_storage_account_blob_container_sas.data.sas
+  sensitive   = true
+}
+
+
+output "log_container_sas_token" {
+  description = <<-EOT
+    rwdl SAS token for the `log` container (SQL Server .ldf files), used as the
+    SECRET of the SQL Server credential create_blob_credentials.sh creates on both
+    Windows nodes.
+
+    This is a bare TOKEN, not a URL, and unlike lab_blob_sas_url it is NOT joined
+    to a blob: a SQL Server SAS credential is scoped to the container, and its
+    NAME must equal the container URL exactly. The consumer builds that URL itself.
+
+    The token arrives with a leading `?`. Consumers must strip it -- SQL Server
+    fails a `?`-prefixed secret with "Operating system error 50 (The request is
+    not supported.)", which reads like a network fault rather than a bad secret.
+  EOT
+  value       = data.azurerm_storage_account_blob_container_sas.log.sas
+  sensitive   = true
+}
+

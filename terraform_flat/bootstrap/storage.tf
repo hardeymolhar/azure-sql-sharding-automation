@@ -23,6 +23,30 @@ resource "azurerm_storage_account" "bootstrap" {
     }
   }
 
+  # ---------------------------------------------------------------------------
+  # Data-plane firewall
+  # ---------------------------------------------------------------------------
+  # The inline block, NOT a separate azurerm_storage_account_network_rules
+  # resource. The two forms conflict: each treats rules it does not know about as
+  # drift to be removed, so every apply undoes the previous one. network.tf:71-74
+  # documents the same trap for NSG rules.
+  #
+  # WHY THE VNET RULE IS NOT AN IP RULE: the SQL nodes live in 10.10.0.0/16, and
+  # that range can never appear in ip_rules. Azure's storage firewall guidance is
+  # explicit -- "IP network rules are allowed only for public internet IP
+  # addresses. IP address ranges reserved for private networks (as defined in RFC
+  # 1918) aren't allowed in IP rules." Separately, IP rules have no effect at all
+  # on traffic originating in the same region as the account. A virtual network
+  # rule over a Microsoft.Storage service endpoint is the only mechanism that
+  # grants a VM in the VNet, and network.tf:37/:50 already put that endpoint on
+  # both subnets.
+  #
+  # WHY default_action STAYS "Allow": the terraform-state-files container is in
+  # THIS account. Flipping to Deny makes the estate's own remote state reachable
+  # only from local.client_ip, so the next time that address changes -- a new
+  # sandbox, a different network -- `terraform init` fails against the backend and
+  # the lab cannot be repaired with Terraform. The rule below is declared and
+  # correct, and becomes enforcing the moment someone flips this one word.
   network_rules {
     default_action = "Allow"
 
@@ -30,12 +54,25 @@ resource "azurerm_storage_account" "bootstrap" {
       "${local.client_ip}/30"
     ]
 
+    virtual_network_subnet_ids = var.vnet_subnet_ids
+
     bypass = ["AzureServices"]
   }
 }
 
+# LOWERCASE "data" and "log", not "DATA" and "LOG". The for_each key IS the
+# container name (name = each.key below), and Azure requires container names to be
+# valid DNS labels: 3-63 characters, lowercase letters, digits and hyphens only.
+# An uppercase name is rejected before a single byte is written.
+#
+# These two hold SQL Server .mdf/.ldf files. Each needs its OWN credential on the
+# engine, because a SAS credential's name must equal the container URL exactly --
+# see restore_databases.sh:186-191. create_blob_credentials.sh mints all three.
+#
+# outputs.tf's container_names / container_ids are built from this same for_each,
+# so adding a key here publishes it downstream with no further edit.
 resource "azurerm_storage_container" "containers" {
-  for_each              = toset(["terraform-state-files", "lab-resources", "xevents", "backups"])
+  for_each              = toset(["terraform-state-files", "lab-resources", "xevents", "backups", "data", "log"])
   name                  = each.key
   storage_account_id    = azurerm_storage_account.bootstrap.id
   container_access_type = "private"
@@ -52,6 +89,15 @@ resource "azurerm_storage_blob" "scripts" {
   type                   = "Block"
 
   source = "${path.module}/../../docs/db_files/${each.value}"
+
+  # WideWorldImporters-Full.bak is 121 MB. The provider's default create timeout
+  # is 30m, which a slow uplink can exceed -- and a timed-out upload leaves a
+  # partial blob that RESTORE reads as a corrupt media set rather than a missing
+  # file. The sibling lab_archive in the flat root already sets 60m for the same
+  # reason; matched here.
+  timeouts {
+    create = "60m"
+  }
 }
 
 # -----------------------------------------------------------------------------

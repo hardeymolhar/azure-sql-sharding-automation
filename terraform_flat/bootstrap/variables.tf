@@ -158,4 +158,32 @@ variable "lab_blob_sas_hours" {
   default     = 168
 }
 
+variable "vnet_subnet_ids" {
+  description = <<-EOT
+    Subnet resource IDs inside the 10.10.0.0/16 VNet granted data-plane access to
+    the storage account (storage.tf's network_rules). The SQL nodes read their .bak
+    files from the backups container over HTTPS, and a private range cannot be
+    expressed in ip_rules — a virtual network rule is the only mechanism. The
+    subnets must already carry a Microsoft.Storage service endpoint; both do
+    (terraform_flat/network.tf:37 and :50).
+
+    EMPTY BY DEFAULT because of ordering: this root runs FIRST — it creates the
+    container the flat root stores its state in — so on a fresh estate the VNet
+    does not exist yet and there is no ID to pass. Populate after the flat root
+    has applied, then re-apply this one:
+
+      terraform -chdir=.. output -raw main_subnet_id
+
+    Both node NICs sit in the MAIN subnet (10.10.1.0/24), not subnet-win — so
+    main_subnet_id is the one that actually grants the SQL Server VMs.
+
+    Do NOT reach for a `terraform_remote_state` pointing at the flat root to avoid
+    passing this by hand. The flat root already reads THIS root's state
+    (terraform_flat/data.tf:46); the reverse edge closes an ordering cycle that
+    Terraform will not detect and that breaks a from-scratch rebuild.
+  EOT
+  type        = list(string)
+  default     = []
+}
+
 
