@@ -1,6 +1,13 @@
 collections:
   - name: azure.azcollection
   - name: ansible.windows
+  # ansible.posix.mount persists the RHEL SQL drives in /etc/fstab
+  # (dbdrive-configuration.yml) and ansible.posix.firewalld opens 1433
+  # (sql-server-on-rhel.yml). Both playbooks have always used it; it was simply
+  # never declared here, so it resolved only on machines whose Ansible install
+  # bundles the full collection set. A host provisioned from this file alone
+  # could not resolve the mount module.
+  - name: ansible.posix
   - name: community.general
   - name: community.windows
   - name: community.docker

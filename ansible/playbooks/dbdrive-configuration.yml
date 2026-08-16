@@ -22,7 +22,19 @@
         mount: /u05
 
 
-    force_wipe: true # Set to true only if you want to override safeguards
+    # DESTRUCTIVE. true runs `wipefs -a` on any disk that already carries a
+    # filesystem (see the unmount task below), which on a re-run destroys the
+    # databases restored onto /u02. It previously defaulted to true, contradicting
+    # its own comment and diverging from the Windows counterpart
+    # (windows-dbdrive-configuration.yml:40, which correctly defaults to false).
+    #
+    # Left false, this play is idempotent: fresh disks get partitioned, formatted
+    # and mounted; disks that already carry a filesystem keep their data, skip the
+    # format guard below, and are simply mounted from their UUID.
+    #
+    # Deliberate wipes stay available for a rebuild:
+    #   ansible-playbook dbdrive-configuration.yml -e force_wipe=true
+    force_wipe: false # Set to true ONLY to erase and re-create the SQL drives
 
   tasks:
 
@@ -64,14 +76,28 @@
       loop: "{{ azure_disks }}"
       changed_when: false
 
-    - name: Fail if filesystem exists and force_wipe is false
-      fail:
-        msg: "Filesystem already exists on {{ item.item.device }}1"
+    # A notice, not a failure. This used to `fail` whenever a disk already had a
+    # filesystem and force_wipe was false, which made every re-run of the pipeline
+    # abort on its first step. It was redundant as a safeguard: nothing below can
+    # destroy data while force_wipe is false, because the wipe task is gated on it.
+    # Reporting and carrying on is what makes the play re-runnable -- the format
+    # guard further down already skips disks that are formatted, and they still get
+    # mounted from their existing UUID.
+    - name: Report disks that already carry a filesystem
+      debug:
+        msg: >-
+          {{ item.item.device }}1 already has a {{ item.stdout | trim }} filesystem —
+          leaving its data intact and mounting it as-is.
+          Re-run with -e force_wipe=true to erase and re-create it.
       loop: "{{ fs_check.results }}"
       when:
         - item.stdout | trim not in ["", "none"]
         - not force_wipe | bool
 
+    # NOTE if you ever set force_wipe=true: fs_check is captured BEFORE this runs,
+    # so after the wipe the stale result still reads "xfs" and the format guard
+    # below skips the disk -- leaving it wiped and unformatted. Re-probe blkid
+    # after wiping before relying on that path.
     - name: Unmount existing filesystems if force_wipe enabled
       shell: |
         umount -lf {{ item.item.device }}1 || true
@@ -101,9 +127,17 @@
       loop: "{{ fs_check.results }}"
       when:
         - item.stdout | trim in ["", "none"]
+    # `register` MUST be a sibling key of `shell`, not the last words of the
+    # command. It previously sat inside the `shell: |` literal block, which YAML
+    # happily accepts as more shell text -- so the task had no register at all,
+    # uuid_output was undefined, and every consumer below fell through its
+    # `| default([])` to an empty list. The mounts then looped zero times and the
+    # play reported SUCCESS with /u02-/u05 unmounted. Nothing errored; the disks
+    # were simply never there.
     - name: Get UUIDs
       shell: |
-        blkid -s UUID -o value {{ item.device }}1 2>/dev/null || true      register: uuid_output
+        blkid -s UUID -o value {{ item.device }}1 2>/dev/null || true
+      register: uuid_output
       loop: "{{ azure_disks }}"
       changed_when: false
 

@@ -350,6 +350,38 @@
         msg: "SQL Server Agent: {{ sqlagent_status.stdout | trim }}"
 
     # =====================================================
+    # SECTION 9b — RESTORE TARGETS ON THE SQL DRIVES
+    # These directories are a prerequisite for ANY restore onto the data and log
+    # drives, so they are created unconditionally and NOT gated on
+    # lab_blob_sas_url.
+    #
+    # They previously lived inside Section 10, behind that gate. Since
+    # docs/lab-files/ is absent in this repo, lab_blob_sas_url is "", the whole of
+    # Section 10 is skipped, and the directories were never created -- which is why
+    # terraform_flat/restore_databases_linux.sh could not place its files:
+    # sys.dm_os_enumerate_filesystem('/u02','*') returned no rows at all.
+    #
+    # The engine runs as mssql and will NOT create a restore target itself; a
+    # missing directory surfaces as an access-denied RESTORE failure rather than
+    # anything that names the real problem. Owned by mssql:mssql for that reason.
+    #
+    # Placed after Section 9 so the engine is installed and running, and so the
+    # mounts from dbdrive-configuration.yml (/u02 DATA, /u03 LOG) already exist --
+    # creating these under an unmounted mountpoint would hide them the moment the
+    # disk mounts over the top.
+    # =====================================================
+    - name: Create the mssql-owned data and log subdirectories on the SQL drives
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: mssql
+        group: mssql
+        mode: "0750"
+      loop:
+        - "{{ mssql_data_dir }}"
+        - "{{ mssql_log_dir }}"
+
+    # =====================================================
     # SECTION 10 — DP-300 LAB DOWNLOAD + ADVENTUREWORKS RESTORE
     # Every task is gated on lab_blob_sas_url so a standalone run (no SAS)
     # skips this section cleanly. The .bak is Windows-origin so RESTORE needs
@@ -406,18 +438,6 @@
       when:
         - lab_blob_sas_url | length > 0
         - aw_bak.matched == 0
-
-    - name: Create the mssql-owned data and log subdirectories on the SQL drives
-      ansible.builtin.file:
-        path: "{{ item }}"
-        state: directory
-        owner: mssql
-        group: mssql
-        mode: "0750"
-      loop:
-        - "{{ mssql_data_dir }}"
-        - "{{ mssql_log_dir }}"
-      when: lab_blob_sas_url | length > 0
 
     - name: Ensure the mssql user can read the staged backup file
       ansible.builtin.file:
