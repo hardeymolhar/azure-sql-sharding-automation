@@ -107,8 +107,6 @@ dotnet run --project ./RangeShardingDemo/RangeShardingDemo.csproj
 # discarded automatically — the affected shards simply reseed. Direct invocations:
 #   dotnet run --project ./ShardSeeder/ShardSeeder.csproj -- seed --rows 50000
 #   dotnet run --project ./ShardSeeder/ShardSeeder.csproj -- calibrate
-
-echo
 echo -e "\033[33mSeeding shard data...\033[0m"
 echo "  volume:   ~10,000 transaction rows per shard (default)"
 echo "  resume:   .shardseeder-checkpoint.json"

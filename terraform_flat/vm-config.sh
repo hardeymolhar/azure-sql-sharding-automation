@@ -88,14 +88,14 @@ ansible_winrm_read_timeout_sec=300
 EOT
 
 
-echo "Configuring RHEL VM disks and storage (/u02 /u03 /u04 /u05)..."
-ANSIBLE_CONFIG="$PROJECT_ROOT/ansible.cfg" \
-  ansible-playbook "$PROJECT_ROOT/ansible/playbooks/dbdrive-configuration.yml"
+# echo "Configuring RHEL VM disks and storage (/u02 /u03 /u04 /u05)..."
+# ANSIBLE_CONFIG="$PROJECT_ROOT/ansible.cfg" \
+#   ansible-playbook "$PROJECT_ROOT/ansible/playbooks/dbdrive-configuration.yml"
 
 
-echo "Installing RHEL VM packages for Azure SQL connectivity..."
-ANSIBLE_CONFIG="$PROJECT_ROOT/ansible.cfg" \
-  ansible-playbook "$PROJECT_ROOT/ansible/playbooks/vm-pkg.yml"
+# echo "Installing RHEL VM packages for Azure SQL connectivity..."
+# ANSIBLE_CONFIG="$PROJECT_ROOT/ansible.cfg" \
+#   ansible-playbook "$PROJECT_ROOT/ansible/playbooks/vm-pkg.yml"
 
 
 echo "Windows VM Disks and Storage Configuration (both nodes)..."
@@ -103,19 +103,19 @@ ANSIBLE_CONFIG="$PROJECT_ROOT/ansible.cfg" \
 ansible-playbook "$PROJECT_ROOT/ansible/playbooks/windows-dbdrive-configuration.yml"
 
 
-echo "Reading the SAS download URL for the DP-300 lab archive..."
-# Read+write SAS for the already-uploaded blob (storage.tf put it there with the
-# account key). Both the RHEL VM (get_url) and the Windows VMs (win_get_url) pull
-# it over HTTPS -- far faster than streaming ~114 MB over the Ansible connection.
-# Terraform mints it declaratively against a time_rotating window (see data.tf),
-# which replaces the account-key lookup and the GNU/BSD `date` arithmetic this
-# block used to need. Empty when docs/lab-files/ was absent at apply time.
+# echo "Reading the SAS download URL for the DP-300 lab archive..."
+# # Read+write SAS for the already-uploaded blob (storage.tf put it there with the
+# # account key). Both the RHEL VM (get_url) and the Windows VMs (win_get_url) pull
+# # it over HTTPS -- far faster than streaming ~114 MB over the Ansible connection.
+# # Terraform mints it declaratively against a time_rotating window (see data.tf),
+# # which replaces the account-key lookup and the GNU/BSD `date` arithmetic this
+# # block used to need. Empty when docs/lab-files/ was absent at apply time.
 LAB_BLOB_SAS_URL=$(terraform -chdir="$TF_DIR" output -raw lab_blob_sas_url)
 
-echo "Installing and configuring SQL Server 2022 on the RHEL VM..."
-ANSIBLE_CONFIG="$PROJECT_ROOT/ansible.cfg" \
-ansible-playbook "$PROJECT_ROOT/ansible/playbooks/sql-server-on-rhel.yml" \
-  --extra-vars "vault_mssql_sa_password=$ADMIN_PASSWORD lab_blob_sas_url=$LAB_BLOB_SAS_URL"
+# echo "Installing and configuring SQL Server 2022 on the RHEL VM..."
+# ANSIBLE_CONFIG="$PROJECT_ROOT/ansible.cfg" \
+# ansible-playbook "$PROJECT_ROOT/ansible/playbooks/sql-server-on-rhel.yml" \
+#   --extra-vars "vault_mssql_sa_password=$ADMIN_PASSWORD lab_blob_sas_url=$LAB_BLOB_SAS_URL"
 
 
 
@@ -123,6 +123,15 @@ echo "Installing and configuring SQL Server (ready-to-connect) + SSMS on the Win
 ANSIBLE_CONFIG="$PROJECT_ROOT/ansible.cfg" \
 ansible-playbook "$PROJECT_ROOT/ansible/playbooks/sql-server-on-windows.yml" \
   --extra-vars "sa_password=$ADMIN_PASSWORD app_login=$SQL_LOGIN app_login_password=$SQL_LOGIN_PASSWORD win_sql_login=$WIN_SQL_LOGIN win_sql_login_password=$WIN_SQL_LOGIN_PASSWORD sql_installer_url=$SQL_INSTALLER_URL lab_blob_sas_url=$LAB_BLOB_SAS_URL"
+
+
+
+
+echo "Creating blob credentials for data and log containers: 
+      manual restore to be done by the engineer onto both Windows SQL nodes..."
+
+"$TF_DIR/create_blob_credentials.sh"
+
 
 
 echo "Pipeline completed successfully."

@@ -79,6 +79,18 @@ output "subnet_ids" {
   )
 }
 
+# The scalar twin of subnet_ids["main"], for the same reason windows_vm_name
+# exists alongside windows_vm_names: `terraform output -raw` cannot read a map.
+# This is the value bootstrap's var.vnet_subnet_ids wants — both SQL node NICs
+# are in this subnet, so it is the one that grants the VMs access to the .bak
+# blobs. Feed it back with:
+#   terraform -chdir=terraform_flat/bootstrap apply \
+#     -var='vnet_subnet_ids=["'"$(terraform -chdir=terraform_flat output -raw main_subnet_id)"'"]'
+output "main_subnet_id" {
+  description = "Resource ID of the workload subnet holding both Windows SQL NICs. Pass to bootstrap's vnet_subnet_ids."
+  value       = azurerm_subnet.main.id
+}
+
 output "windows_nsg_ids" {
   description = "Network security group IDs keyed by node."
   value       = { for k, v in azurerm_network_security_group.win : k => v.id }
@@ -318,7 +330,46 @@ output "storage_containers" {
   value = {
     backups = local.bootstrap.container_names["backups"]
     xevents = local.bootstrap.container_names["xevents"]
+    data    = local.bootstrap.container_names["data"]
+    log     = local.bootstrap.container_names["log"]
   }
+}
+
+output "backups_container_sas_token" {
+  description = <<-EOT
+    Read+list SAS token for the backups container, re-exported from bootstrap.
+    restore_databases.sh uses it as the SECRET of the SQL Server credential that
+    lets both Windows nodes RESTORE ... FROM URL. Bare token, leading `?` included
+    — the consumer strips it. See the bootstrap output for why SAS and not the
+    account key.
+  EOT
+  value       = local.bootstrap.backups_container_sas_token
+  sensitive   = true
+}
+
+# The `data` and `log` containers hold SQL Server .mdf/.ldf files. Each needs its
+# OWN credential on the engine: a SAS credential's NAME must equal the container
+# URL exactly, so one credential cannot cover three containers.
+#
+# create_blob_credentials.sh reads all three of these with `terraform output -raw`
+# and creates the matching credentials on both Windows nodes. It does not restore.
+
+output "data_container_sas_token" {
+  description = <<-EOT
+    rwdl SAS token for the `data` container, re-exported from bootstrap.
+    Bare token, leading `?` included — the consumer strips it.
+  EOT
+  value       = local.bootstrap.data_container_sas_token
+  sensitive   = true
+}
+
+output "log_container_sas_token" {
+  description = <<-EOT
+    rwdl SAS token for the `log` container, re-exported from bootstrap.
+    Bare token, leading `?` included — the consumer strips it.
+  EOT
+  value       = local.bootstrap.log_container_sas_token
+  sensitive   = true
 }
 
 # Reports what bootstrap actually uploaded, not what happens to be on this

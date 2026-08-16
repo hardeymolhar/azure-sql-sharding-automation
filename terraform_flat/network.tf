@@ -203,6 +203,33 @@ resource "azurerm_network_security_rule" "linux_ssh" {
   network_security_group_name = azurerm_network_security_group.linux[0].name
 }
 
+# The RHEL node runs SQL Server 2022 exactly as the Windows pair does, so it needs
+# the same client-IP path to 1433 that locals.tf:127-131 grants them. Without this
+# rule the in-guest work is invisible from outside: sql-server-on-rhel.yml:47-53
+# opens 1433 in firewalld and :146-149 waits for the engine to listen on it, but
+# the NSG in front carried SSH only, so terraform_flat/restore_databases_linux.sh
+# could never reach the instance.
+#
+# Priority 1020 is the Windows SQL rule's number (locals.tf:129), kept identical so
+# the convention reads the same on both platforms; it does not collide with
+# linux_ssh's 1000. Source stays local.client_ip for the reason stated at :87-89 --
+# management access is never opened to the internet at large.
+resource "azurerm_network_security_rule" "linux_sql" {
+  count = var.enable_linux_vm ? 1 : 0
+
+  name                        = "Allow-SQL-Client-IP"
+  priority                    = 1020
+  direction                   = "Inbound"
+  access                      = "Allow"
+  protocol                    = "Tcp"
+  source_port_range           = "*"
+  destination_port_range      = "1433"
+  source_address_prefix       = local.client_ip
+  destination_address_prefix  = "*"
+  resource_group_name         = var.resource_group_name
+  network_security_group_name = azurerm_network_security_group.linux[0].name
+}
+
 resource "azurerm_network_interface" "linux" {
   count = var.enable_linux_vm ? 1 : 0
 
