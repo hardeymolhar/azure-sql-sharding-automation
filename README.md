@@ -3,11 +3,6 @@
 # AZURE SQL DATABASE SHARDING
 
 A horizontally sharded, multi-write-primary Azure SQL platform — built and verified end-to-end on Basic tier.
-
-> **Fictional scenario.** Available RBAC permits Basic-tier databases only, so this
-> simulates a sharded platform rather than sizing one for production. Every
-> routing and rebalancing mechanism behaves identically at any service tier.
-
 ---
 
 ## What was built
